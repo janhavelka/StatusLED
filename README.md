@@ -427,11 +427,13 @@ python scripts/generate_version.py check   # read-only; exits 1 if anything is o
 
 `Version.h` is tracked and deterministic (no timestamp, no Git data), so ESP-IDF
 consumers, which do not run the script, get a valid header and builds do not
-modify the working tree. PlatformIO builds run the same script as a pre-script:
-it only syncs when the generated files differ, and it injects the build date,
-time, Git commit and Git dirty state as compile definitions
+modify the working tree. PlatformIO builds run the same script as a `pre:` and
+a `post:` extra script. The `pre:` run only syncs when the generated files
+differ. The `post:` run adds the build date, time, Git commit and Git dirty
+state as compile definitions for the project sources only
 (`STATUSLED_BUILD_DATE`, `STATUSLED_BUILD_TIME`, `STATUSLED_BUILD_TIMESTAMP`,
-`STATUSLED_GIT_COMMIT`, `STATUSLED_GIT_STATUS`). Without them (for example in
+`STATUSLED_GIT_COMMIT`, `STATUSLED_GIT_STATUS`), so the framework is not
+recompiled on every build. Without them (for example in
 ESP-IDF) `BUILD_DATE`/`BUILD_TIME` use the compiler's `__DATE__`/`__TIME__`
 and `GIT_COMMIT`/`GIT_STATUS` are `"unknown"`. CI runs `check`.
 

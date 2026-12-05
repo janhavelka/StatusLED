@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BUILD_DATE`, `BUILD_TIME`, `BUILD_TIMESTAMP`, `GIT_COMMIT`, `GIT_STATUS` and
   `VERSION_FULL` remain available; without the definitions they fall back to
   `__DATE__`/`__TIME__` and `"unknown"`. CI runs `generate_version.py check`.
+- Stop recompiling the framework on every PlatformIO build:
+  `generate_version.py` also runs as a `post:` script and adds the build time
+  and commit to project sources only.
 - Unified author, copyright and contact metadata: THYMOS Solution s.r.o., Jan Havelka, info@thymos.cz.
 - Clarified agent ownership, one branch per promptset, and automatic commit/push of verified work chunks.
 
