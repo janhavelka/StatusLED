@@ -25,6 +25,14 @@ Type `help` in the monitor. On Windows use `.\scripts\pio.cmd` instead of `pio`.
 
 ## Using the Library in Your Firmware
 
+Share the engine and backend across products. Each application chooses
+the meaning and priority of indications, its output wiring and when to
+call `tick()`. For a shared fault, keep the failing sequence and fix in
+the library. Update each application's pinned version or recorded source
+snapshot separately. Replay the sequence with its own scheduling and
+backend. A passing host test leaves visible output to be checked on the
+fitted hardware.
+
 ### PlatformIO (Arduino-ESP32)
 
 ```ini

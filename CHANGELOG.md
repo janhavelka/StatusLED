@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Explained how firmware consumers verify shared indication fixes.
 - `scripts/generate_version.py` now has `sync`, read-only `check` and
   `bump`/`set` commands. `Version.h`, `idf_component.yml` and the Doxygen
   `PROJECT_NUMBER` are generated deterministically from `library.json`; the
