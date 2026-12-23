@@ -273,9 +273,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.1] - 2026-02-10
 
+These changes were included in this published release; their earlier numbered
+notes did not correspond to separate published GitHub releases.
+
+### Added
+
+- StatusLed library with non-blocking status LED engine
+- Mode/preset architecture with color separation and dirty-frame updates
+- NeoPixelBus backend (RMT) with configurable channel selection
+- IDF WS2812 backend (legacy RMT) with safe-by-default selection
+- Interactive CLI example with full API access and stress test
+- Host-based unit tests for timing/state transitions
+
 ### Changed
 
 - Hardened scheduler internals to avoid `millis()` wraparound freeze edge cases.
+
+**Earlier development work**
+
+- Updated README and AGENTS guidelines for status LED subsystem
+- Updated PlatformIO environments and backend selection macros
+
+### Removed
+
+- Removed compile-only example in favor of a single fully featured CLI demo
 
 ### Fixed
 
@@ -286,30 +307,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added regression tests for wraparound scheduling, fade-out behavior, and config validation.
 - Fixed PlatformIO env definitions so S2/S3 example targets always have explicit `board` configuration.
 
-### Includes earlier development work
-
-These changes were included in this published release; their earlier numbered
-notes did not correspond to separate published GitHub releases.
-
-#### Added
-
-- StatusLed library with non-blocking status LED engine
-- Mode/preset architecture with color separation and dirty-frame updates
-- NeoPixelBus backend (RMT) with configurable channel selection
-- IDF WS2812 backend (legacy RMT) with safe-by-default selection
-- Interactive CLI example with full API access and stress test
-- Host-based unit tests for timing/state transitions
-
-#### Changed
-
-- Updated README and AGENTS guidelines for status LED subsystem
-- Updated PlatformIO environments and backend selection macros
-
-#### Removed
-
-- Removed compile-only example in favor of a single fully featured CLI demo
-
-#### Fixed
+**Earlier development work**
 
 - Hardened backend selection guards and compilation isolation
 - Added bounds checks and nonblocking guards in backends and engine
