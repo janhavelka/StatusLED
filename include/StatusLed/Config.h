@@ -48,8 +48,10 @@ struct Config {
   /// @note Used by legacy IDF/NeoPixelBus backends. The IDF5 backend allocates
   ///       a channel dynamically and otherwise ignores this field.
   /// @note The common begin() validation requires 0..3 for every backend.
-  /// @note Serialize legacy RMT setup, status queries, submissions and teardown
-  ///       across users. Reserve the channel and its memory blocks until end().
+  /// @note Serialize legacy RMT setup, queries, submissions and teardown on the
+  ///       core that installed the first RMT driver. Reserve the channel and
+  ///       its memory blocks until end(). On S3, pause other transfers during
+  ///       setup and use the shared APB clock across all legacy RMT channels.
   uint8_t rmtChannel = 0;
 
   /// @brief Global brightness scale (0..255).

@@ -26,6 +26,7 @@
 #include "driver/rmt.h"
 #include "esp_rom_gpio.h"
 #include "soc/gpio_sig_map.h"
+#include "soc/soc_caps.h"
 
 namespace StatusLed {
 namespace {
@@ -42,12 +43,12 @@ Status checkChannel(uint8_t requested) {
   if (err != ESP_OK) {
     return driverError(err, "rmt_get_channel_status failed");
   }
-  for (uint8_t ch = 0; ch <= requested; ++ch) {
+  if (channels.status[requested] != RMT_CHANNEL_UNINIT) {
+    return Status(Err::RESOURCE_BUSY, requested, "RMT channel already installed");
+  }
+  for (uint8_t ch = 0; ch < requested; ++ch) {
     if (channels.status[ch] == RMT_CHANNEL_UNINIT) {
       continue;
-    }
-    if (ch == requested) {
-      return Status(Err::RESOURCE_BUSY, ch, "RMT channel already installed");
     }
     uint8_t blocks = 0;
     err = rmt_get_mem_block_num(static_cast<rmt_channel_t>(ch), &blocks);
@@ -58,6 +59,29 @@ Status checkChannel(uint8_t requested) {
       return Status(Err::RESOURCE_BUSY, ch, "RMT memory is already in use");
     }
   }
+#if !SOC_RMT_CHANNEL_CLK_INDEPENDENT
+  // S3 rmt_config() briefly gates the entire group's clock and selects APB.
+  // Even a disjoint TX or RX channel shares that clock. S2 clocks are per channel.
+  rmt_channel_t owner = RMT_CHANNEL_MAX;
+  for (uint8_t ch = 0; ch < RMT_CHANNEL_MAX; ++ch) {
+    if (channels.status[ch] == RMT_CHANNEL_BUSY) {
+      return Status(Err::RESOURCE_BUSY, ch, "Shared RMT clock is in use");
+    }
+    if (channels.status[ch] == RMT_CHANNEL_IDLE) {
+      owner = static_cast<rmt_channel_t>(ch);
+    }
+  }
+  if (owner != RMT_CHANNEL_MAX) {
+    rmt_source_clk_t source;
+    err = rmt_get_source_clk(owner, &source);
+    if (err != ESP_OK) {
+      return driverError(err, "rmt_get_source_clk failed");
+    }
+    if (source != RMT_BASECLK_APB) {
+      return Status(Err::RESOURCE_BUSY, owner, "Shared RMT clock is not APB");
+    }
+  }
+#endif
   return Ok();
 }
 

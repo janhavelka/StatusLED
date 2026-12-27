@@ -24,14 +24,16 @@ using Bytes = std::vector<uint8_t>;
   } while (false)
 
 constexpr int kPin = 7;
-constexpr rmt_channel_t kChannel = RMT_CHANNEL_2;
 enum class Fault {
-  None, Status, Blocks, Config, Conflict, NoMemory, Partial, PartialNoMemory, Translator, Poll, Write
+  None, Status, Blocks, Clock, Config, Conflict, NoMemory, Partial, PartialNoMemory, Translator,
+  Poll, Write
 };
-enum class Owner { Free, Foreign, Local };
+enum class Owner { Free, Foreign, ForeignBusy, Local };
 
 struct FakeDriver {
   Fault fault = Fault::None;
+  rmt_channel_t channel = RMT_CHANNEL_2;
+  rmt_source_clk_t clock = RMT_BASECLK_APB;
   Owner owners[RMT_CHANNEL_MAX]{};
   uint8_t foreignBlocks = 1;
   bool routed = false;
@@ -40,6 +42,8 @@ struct FakeDriver {
   bool translator = false;
   bool ready = false;
   bool stuck = false;
+  bool stopped = false;
+  int clockCalls = 0;
   int configCalls = 0;
   int installCalls = 0;
   int translatorCalls = 0;
@@ -51,7 +55,7 @@ struct FakeDriver {
   const uint8_t* pending = nullptr;
   Bytes submitted;
 
-  // The driver can keep reading the caller's bytes until completion or stop.
+  // Keep the caller's bytes live until completion or interrupt teardown.
   void checkBuffer() const {
     CHECK(pending != nullptr);
     CHECK(std::equal(submitted.begin(), submitted.end(), pending));
@@ -74,7 +78,14 @@ bool GPIO_IS_VALID_OUTPUT_GPIO(int pin) {
 esp_err_t rmt_get_channel_status(rmt_channel_status_result_t* channels) {
   if (driver.fault == Fault::Status) return ESP_FAIL;
   for (int i = 0; i < RMT_CHANNEL_MAX; ++i) {
-    channels->status[i] = driver.owners[i] == Owner::Free ? RMT_CHANNEL_UNINIT : RMT_CHANNEL_IDLE;
+    const Owner owner = driver.owners[i];
+    if (owner == Owner::Free) {
+      channels->status[i] = RMT_CHANNEL_UNINIT;
+    } else if (owner == Owner::ForeignBusy || (owner == Owner::Local && driver.pending)) {
+      channels->status[i] = RMT_CHANNEL_BUSY;
+    } else {
+      channels->status[i] = RMT_CHANNEL_IDLE;
+    }
   }
   return ESP_OK;
 }
@@ -85,8 +96,15 @@ esp_err_t rmt_get_mem_block_num(rmt_channel_t channel, uint8_t* blocks) {
   return driver.fault == Fault::Blocks ? ESP_FAIL : ESP_OK;
 }
 
+esp_err_t rmt_get_source_clk(rmt_channel_t channel, rmt_source_clk_t* source) {
+  CHECK(driver.owners[channel] != Owner::Free);
+  ++driver.clockCalls;
+  *source = driver.clock;
+  return driver.fault == Fault::Clock ? ESP_FAIL : ESP_OK;
+}
+
 esp_err_t rmt_config(const rmt_config_t* cfg) {
-  CHECK(cfg->channel == kChannel && cfg->gpio_num == kPin);
+  CHECK(cfg->channel == driver.channel && cfg->gpio_num == kPin);
   CHECK(cfg->mem_block_num == 1 && cfg->clk_div == 2 && cfg->flags == 0);
   CHECK(cfg->rmt_mode == RMT_MODE_TX && !cfg->tx_config.loop_en && !cfg->tx_config.carrier_en);
   CHECK(cfg->tx_config.idle_output_en && cfg->tx_config.idle_level == RMT_IDLE_LEVEL_LOW);
@@ -97,7 +115,7 @@ esp_err_t rmt_config(const rmt_config_t* cfg) {
 }
 
 esp_err_t rmt_driver_install(rmt_channel_t channel, size_t rxBytes, int flags) {
-  CHECK(channel == kChannel && driver.routed && driver.owners[channel] == Owner::Free);
+  CHECK(channel == driver.channel && driver.routed && driver.owners[channel] == Owner::Free);
   CHECK(rxBytes == 0 && flags == NEOPIXELBUS_RMT_INT_FLAGS);
   ++driver.installCalls;
   if (driver.fault == Fault::Conflict) {
@@ -106,13 +124,14 @@ esp_err_t rmt_driver_install(rmt_channel_t channel, size_t rxBytes, int flags) {
   }
   if (driver.fault == Fault::NoMemory) return ESP_ERR_NO_MEM;
   driver.owners[channel] = Owner::Local;
+  driver.stopped = false;
   // Interrupt allocation can fail after IDF has created the channel object.
   if (driver.fault == Fault::PartialNoMemory) return ESP_ERR_NO_MEM;
   return driver.fault == Fault::Partial ? ESP_ERR_NOT_FOUND : ESP_OK;
 }
 
 esp_err_t rmt_translator_init(rmt_channel_t channel, sample_to_rmt_t translator) {
-  CHECK(channel == kChannel && driver.owners[channel] == Owner::Local);
+  CHECK(channel == driver.channel && driver.owners[channel] == Owner::Local);
   CHECK(translator == NeoEsp32RmtSpeedWs2812x::Translate);
   ++driver.translatorCalls;
   if (driver.fault == Fault::Translator) return ESP_FAIL;
@@ -121,7 +140,7 @@ esp_err_t rmt_translator_init(rmt_channel_t channel, sample_to_rmt_t translator)
 }
 
 esp_err_t rmt_wait_tx_done(rmt_channel_t channel, TickType_t timeout) {
-  CHECK(channel == kChannel && driver.translator);
+  CHECK(channel == driver.channel && driver.translator && !driver.stopped);
   CHECK(timeout <= pdMS_TO_TICKS(50));
   driver.waits.push_back(timeout);
   driver.ready = false;
@@ -139,31 +158,35 @@ esp_err_t rmt_wait_tx_done(rmt_channel_t channel, TickType_t timeout) {
 }
 
 esp_err_t rmt_write_sample(rmt_channel_t channel, const uint8_t* bytes, size_t length, bool wait) {
-  CHECK(channel == kChannel && driver.translator && !wait && !driver.pending);
+  CHECK(channel == driver.channel && driver.translator && !driver.stopped);
+  CHECK(!wait && !driver.pending);
   CHECK(driver.ready);  // An async write still takes the driver's TX semaphore.
   driver.ready = false;
   CHECK(length > 0 && length <= 3 * Led::kMaxLedCount);
   ++driver.writeCalls;
+  driver.submitted.assign(bytes, bytes + length);
   if (driver.fault == Fault::Write) {
     driver.fault = Fault::None;
     return ESP_FAIL;
   }
   driver.pending = bytes;
-  driver.submitted.assign(bytes, bytes + length);
   return ESP_OK;
 }
 
 esp_err_t rmt_tx_stop(rmt_channel_t channel) {
-  CHECK(channel == kChannel && driver.owners[channel] == Owner::Local);
-  if (driver.pending) {
-    driver.checkBuffer();
-    driver.pending = nullptr;
-  }
+  CHECK(channel == driver.channel && driver.owners[channel] == Owner::Local && !driver.stopped);
+  driver.stopped = true;
+  if (driver.pending) driver.checkBuffer();
   return ESP_OK;
 }
 
 esp_err_t rmt_driver_uninstall(rmt_channel_t channel) {
-  CHECK(channel == kChannel && driver.owners[channel] == Owner::Local && !driver.pending);
+  CHECK(channel == driver.channel && driver.owners[channel] == Owner::Local);
+  CHECK(!driver.translator || driver.stopped);
+  if (driver.pending) {
+    driver.checkBuffer();
+    driver.pending = nullptr;
+  }
   ++driver.uninstallCalls;
   driver.owners[channel] = Owner::Free;
   driver.translator = false;
@@ -172,19 +195,21 @@ esp_err_t rmt_driver_uninstall(rmt_channel_t channel) {
 
 void esp_rom_gpio_connect_out_signal(uint32_t pin, uint32_t signal, bool invert, bool invertEnable) {
   CHECK(pin == kPin && signal == SIG_GPIO_OUT_IDX && !invert && !invertEnable);
-  CHECK(driver.routed && driver.owners[kChannel] != Owner::Local);
+  CHECK(driver.routed && driver.owners[driver.channel] != Owner::Local);
   driver.routed = false;
   ++driver.releases;
 }
 
 esp_err_t gpio_set_direction(gpio_num_t pin, gpio_mode_t mode) {
   CHECK(pin == kPin && mode == GPIO_MODE_OUTPUT);
+  CHECK(driver.releases > 0 && !driver.routed && !driver.output);
   driver.output = true;
   return ESP_OK;
 }
 
 esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level) {
   CHECK(pin == kPin && level == 0);
+  CHECK(driver.releases > 0 && !driver.routed && !driver.low);
   driver.low = true;
   return ESP_OK;
 }
@@ -192,7 +217,7 @@ esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level) {
 static Config config() {
   Config cfg;
   cfg.dataPin = kPin;
-  cfg.rmtChannel = kChannel;
+  cfg.rmtChannel = driver.channel;
   cfg.ledCount = 1;
   return cfg;
 }
@@ -220,9 +245,11 @@ static void testValidation() {
 static void testOverlap() {
   driver = FakeDriver{};
   Led led;
-  driver.owners[kChannel] = Owner::Foreign;
+  driver.owners[driver.channel] = Owner::Foreign;
   CHECK(led.begin(config()).code == Err::RESOURCE_BUSY);
-  driver.owners[kChannel] = Owner::Free;
+  driver.owners[driver.channel] = Owner::ForeignBusy;
+  CHECK(led.begin(config()).code == Err::RESOURCE_BUSY);
+  driver.owners[driver.channel] = Owner::Free;
   driver.owners[1] = Owner::Foreign;
   driver.foreignBlocks = 2;
   CHECK(led.begin(config()).code == Err::RESOURCE_BUSY);
@@ -233,11 +260,33 @@ static void testOverlap() {
   CHECK(driver.owners[1] == Owner::Foreign);
 }
 
+static void testSharedClock() {
+  driver = FakeDriver{};
+  driver.channel = RMT_CHANNEL_0;
+  Led led;
+  // On S3 even a disjoint RX channel uses the same source clock.
+  driver.owners[RMT_CHANNEL_4] = Owner::Foreign;
+  driver.clock = RMT_BASECLK_XTAL;
+  CHECK(led.begin(config()).code == Err::RESOURCE_BUSY);
+  driver.clock = RMT_BASECLK_APB;
+  driver.owners[1] = Owner::ForeignBusy;
+  CHECK(led.begin(config()).code == Err::RESOURCE_BUSY);
+  CHECK(driver.configCalls == 0 && driver.installCalls == 0);
+  driver.owners[1] = Owner::Foreign;
+  driver.clockCalls = 0;
+  CHECK(led.begin(config()).ok());
+  CHECK(driver.clockCalls == 1);  // One group clock for both installed channels.
+  led.tick(0);
+  led.end();
+  CHECK(driver.owners[1] == Owner::Foreign && driver.owners[RMT_CHANNEL_4] == Owner::Foreign);
+}
+
 static void testRollback(Fault fault, Err expected, int detail, int configs, int installs,
                          int translators, int uninstalls) {
   driver = FakeDriver{};
   driver.fault = fault;
   if (fault == Fault::Blocks) driver.owners[1] = Owner::Foreign;
+  if (fault == Fault::Clock) driver.owners[RMT_CHANNEL_4] = Owner::Foreign;
   Led led;
   const auto status = led.begin(config());
   CHECK(status.code == expected && status.detail == detail);
@@ -249,10 +298,10 @@ static void testRollback(Fault fault, Err expected, int detail, int configs, int
   CHECK(driver.writeCalls == 0 && !driver.routed && driver.releases == configs);
   if (configs) CHECK(driver.output && driver.low);
   if (fault == Fault::Conflict) {
-    CHECK(driver.owners[kChannel] == Owner::Foreign);
-    driver.owners[kChannel] = Owner::Free;  // The other user releases its channel.
+    CHECK(driver.owners[driver.channel] == Owner::Foreign);
+    driver.owners[driver.channel] = Owner::Free;  // The other user releases its channel.
   }
-  CHECK(driver.owners[kChannel] == Owner::Free);
+  CHECK(driver.owners[driver.channel] == Owner::Free);
   driver.fault = Fault::None;
   CHECK(led.begin(config()).ok() && led.isInitialized());
   led.tick(0);
@@ -295,6 +344,8 @@ static void testOutput(StatusLed::ColorOrder order) {
   led.tick(4);
   CHECK(driver.writeCalls == 2);
   for (auto wait : driver.waits) CHECK(wait == 0);
+  led.end();
+  CHECK(driver.writeCalls == 3 && driver.submitted == Bytes(expected.size(), 0));
 }
 
 static void testRetry(Fault fault) {
@@ -303,13 +354,17 @@ static void testRetry(Fault fault) {
   CHECK(led.begin(config()).ok());
   driver.fault = fault;
   led.tick(0);
-  CHECK(led.lastOutputStatus().code == Err::HARDWARE_FAULT && led.lastOutputStatus().detail == ESP_FAIL);
+  CHECK(led.lastOutputStatus().code == Err::HARDWARE_FAULT);
+  CHECK(led.lastOutputStatus().detail == ESP_FAIL);
   CHECK(led.outputErrorCount() == 1 && !driver.pending);
+  CHECK(driver.writeCalls == (fault == Fault::Poll ? 0 : 1));
   const auto polls = driver.waits.size();
   led.tick(99);
   CHECK(driver.waits.size() == polls && !driver.pending);
   led.tick(100);
   CHECK(driver.pending && led.outputErrorCount() == 1);
+  CHECK(led.lastOutputStatus().code == Err::HARDWARE_FAULT);
+  CHECK(led.lastOutputStatus().detail == ESP_FAIL);
 }
 
 enum class Shutdown { Idle, Busy, Stuck, BlankFailure, BlankStuck };
@@ -332,8 +387,9 @@ static void testShutdown(Shutdown scenario) {
   }
   CHECK(driver.waits.size() <= 2);
   CHECK(driver.writeCalls == (scenario == Shutdown::Stuck ? 1 : 2));
+  if (scenario != Shutdown::Stuck) CHECK(driver.submitted == Bytes({0, 0, 0}));
   if (scenario == Shutdown::Idle || scenario == Shutdown::Busy) {
-    CHECK(driver.completions == 2 && driver.submitted == Bytes({0, 0, 0}));
+    CHECK(driver.completions == 2);
   } else {
     CHECK(driver.completions == (scenario == Shutdown::Stuck ? 0 : 1));
   }
@@ -344,9 +400,11 @@ static void testShutdown(Shutdown scenario) {
 int main() {
   testValidation();
   testOverlap();
+  testSharedClock();
   // Expected config, install, translator and uninstall calls for each fault.
   testRollback(Fault::Status, Err::HARDWARE_FAULT, ESP_FAIL, 0, 0, 0, 0);
   testRollback(Fault::Blocks, Err::HARDWARE_FAULT, ESP_FAIL, 0, 0, 0, 0);
+  testRollback(Fault::Clock, Err::HARDWARE_FAULT, ESP_FAIL, 0, 0, 0, 0);
   testRollback(Fault::Config, Err::HARDWARE_FAULT, ESP_FAIL, 1, 0, 0, 0);
   testRollback(Fault::Conflict, Err::RESOURCE_BUSY, ESP_ERR_INVALID_STATE, 1, 1, 0, 0);
   testRollback(Fault::NoMemory, Err::OUT_OF_MEMORY, ESP_ERR_NO_MEM, 1, 1, 0, 0);

@@ -271,11 +271,12 @@ The engine coalesces updates while a transfer is busy and retries on the next
 
 StatusLED manages NeoPixelBus channel setup and cleanup directly. Check
 `begin()` even in builds with `NDEBUG`. An invalid output pin returns
-`INVALID_CONFIG`, an occupied channel or overlapping memory returns
-`RESOURCE_BUSY`, and an explicit driver out-of-memory error returns
-`OUT_OF_MEMORY`. Other RMT setup failures return `HARDWARE_FAULT`. Driver
-errors retain their raw code in `Status::detail`. A failed backend start
-releases resources acquired by that attempt and leaves the instance stopped.
+`INVALID_CONFIG`. An occupied channel, overlapping memory or a shared clock
+conflict returns `RESOURCE_BUSY`. An explicit driver out-of-memory error
+returns `OUT_OF_MEMORY`. Other RMT setup failures return `HARDWARE_FAULT`.
+Driver errors retain their raw code in `Status::detail`. If backend setup
+fails, StatusLED releases any pin routing and channel object it acquired
+and leaves the instance stopped.
 
 The 300 us gap matters: the WS2812B-V5 specification requires more than 280 us,
 while an older WS2812B specification requires only 50 us. With a shorter gap,
@@ -295,12 +296,17 @@ and shift pixel data down the chain instead of latching.
   signal and configure the pin as a low output.
 - **Legacy RMT ownership.** For Arduino 2.x, reserve the channel and pin until
   `end()`. Coordinate the shared interrupt policy across legacy RMT users.
-  Run setup, channel queries, submissions and teardown from one task on the
-  interrupt core, or provide equivalent serialization. IDF 4.4's channel
-  query briefly takes each installed channel's TX semaphore. Even an
-  asynchronous write needs that semaphore free after the readiness check.
-  The check for occupied channels and borrowed blocks cannot prevent a
-  concurrent allocation.
+  Serialize setup, channel queries, submissions and teardown on the core
+  where the first legacy RMT driver installed its interrupt. A channel
+  query does not reserve the hardware. IDF 4.4's
+  interrupt handler signals completion before it finishes updating the
+  channel. Channel queries briefly take each installed channel's TX semaphore,
+  which must stay available between the readiness check and submission.
+- **ESP32-S3 shared clock.** Pause other RMT transfers before setup. Even on
+  a separate channel, configuration briefly gates the whole group's clock.
+  NeoPixelBus rejects a busy transmitter or an installed channel using a
+  source other than APB. The driver cannot detect active reception through
+  its channel status query. ESP32-S2 has independent channel clocks.
 - **Flash writes.** Default one-block streaming can be interrupted when flash
   operations disable the cache: interrupt allocation flags, not just code
   placement in IRAM, determine whether refills continue. Set
@@ -333,6 +339,11 @@ and shift pixel data down the chain instead of latching.
   submitted black frame, subject to RTOS tick resolution. If the first wait
   fails, it skips the black frame. A timeout or driver fault can leave the
   previous color latched even when the data pin is low.
+- Leave heap headroom for legacy RMT setup. If allocation of its internal
+  TX semaphore fails, [ESP-IDF 4.4.7](https://github.com/espressif/esp-idf/blob/v4.4.7/components/driver/rmt.c#L1058-L1069)
+  can assert before returning an error to `begin()`. If the first driver
+  installation fails before registering its interrupt, the SDK can leave
+  the peripheral clock enabled until a later successful install and release.
 - Default streaming still requires scheduling away from flash operations when
   the SDK does not enable cache-safe RMT interrupts. Use full-frame buffering
   where the peripheral memory budget permits it.
@@ -449,8 +460,7 @@ Scripted driver calls exercise setup failures, rollback, output retries,
 buffer lifetime and shutdown. The S2/S3 firmware builds link the actual
 NeoPixelBus translator. Host tests do not measure electrical output.
 
-Requires a host C++ compiler (GCC/Clang). On Windows, install MinGW-w64 and make
-sure `g++` is in `PATH`.
+The NeoPixelBus runner requires `g++` in `PATH`. On Windows, use MinGW-w64.
 
 ## Versioning
 

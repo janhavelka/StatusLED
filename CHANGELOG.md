@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - NeoPixelBus now checks legacy RMT setup errors, returns their status and
   releases partially acquired resources. The backend preserves the pinned
   WS2812x encoder and reports polling and submission faults to the engine.
+- On ESP32-S3, NeoPixelBus rejects setup while another transmitter is busy
+  or an installed channel uses an incompatible shared clock.
 - NeoPixelBus shutdown waits within a fixed budget before attempting a black
   frame, stops transmission and requests a low GPIO output after detaching RMT.
 
