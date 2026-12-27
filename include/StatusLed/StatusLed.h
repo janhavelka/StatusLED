@@ -128,9 +128,9 @@ enum class StatusPreset : uint8_t {
  * (FlickerCandle, Glitch) ignore all of them. Each field documents its users.
  * Obtain sensible starting values from StatusLed::getModeDefaults().
  *
- * @note Values are sanitized on use: periodMs is raised to at least 2 ms,
- *       onMs is clamped to periodMs, and minLevel/maxLevel are swapped when
- *       inverted.
+ * @note The engine raises periodMs to at least 2 ms and clamps onMs to that
+ *       period. It swaps inverted intensity bounds and raises a zero fade
+ *       duration to 1 ms.
  */
 struct ModeParams {
   /// @brief Full cycle length in ms.
@@ -174,8 +174,9 @@ struct LedSnapshot {
   RgbColor altColor{};
   /// @brief Per-LED brightness (0..255).
   uint8_t brightness = 255;
-  /// @brief Mode intensity computed by the most recent tick() (0..255).
-  /// @note Setters do not recompute it; it updates on the next tick().
+  /// @brief Current mode intensity before brightness scaling (0..255).
+  /// @note tick() advances it. clear() resets it immediately and clearTemporary()
+  ///       restores the saved intensity when cancelling an active overlay.
   uint8_t intensity = 0;
   /// @brief True while a temporary preset is active.
   bool tempActive = false;
@@ -191,16 +192,19 @@ struct LedSnapshot {
  * Usage:
  * @code
  * StatusLed::StatusLed leds;
- * StatusLed::Config cfg;
- * cfg.dataPin = 48;
- * cfg.ledCount = 3;
- * auto st = leds.begin(cfg);
- * if (!st.ok()) { // handle error }
+ * StatusLed::Status startIndicator(int dataPin) {
+ *   StatusLed::Config cfg;
+ *   cfg.dataPin = dataPin;
+ *   cfg.ledCount = 1;
+ *   auto st = leds.begin(cfg);
+ *   if (!st.ok()) {
+ *     return st;
+ *   }
+ *   return leds.setPreset(0, StatusLed::StatusPreset::Ready);
+ * }
  *
- * leds.setPreset(0, StatusLed::StatusPreset::Ready);
- *
- * void loop() {
- *   leds.tick(millis());
+ * void updateIndicator(uint32_t nowMs) {
+ *   leds.tick(nowMs);
  * }
  * @endcode
  *
@@ -272,8 +276,9 @@ class StatusLed {
   /**
    * @brief Cooperative update function. Call from loop().
    *
-   * Performs bounded, non-blocking updates and transmits a frame only when a
-   * pixel value changed. Wraparound of now_ms is handled.
+   * Advances animations and attempts at most one pending frame. A successful
+   * begin(), a pixel change or forceRefresh() queues output. Pending updates
+   * coalesce while the backend is busy or waiting to retry.
    *
    * @param now_ms Current time in milliseconds (typically from millis()).
    *       Calls must be less than 0x80000000 ms apart for deadline comparisons.
@@ -461,8 +466,8 @@ class StatusLed {
    * @param out Non-null snapshot output.
    * @return Status Ok, NOT_INITIALIZED before begin(), or INVALID_CONFIG for a
    *         null output pointer or bad index.
-   * @note This const query does not update lastStatus(). Animation intensity
-   *       reflects the most recent tick(), not pending setter work.
+   * @note This const query leaves lastStatus() unchanged. See LedSnapshot
+   *       for the timing of intensity changes.
    */
   Status getLedSnapshot(uint8_t index, LedSnapshot* out) const;
 

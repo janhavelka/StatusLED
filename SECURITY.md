@@ -5,7 +5,8 @@
 | Version                  | Supported          |
 | ------------------------ | ------------------ |
 | Unreleased development   | :white_check_mark: |
-| 1.3.x (latest published) | :white_check_mark: |
+| [Latest release](https://github.com/janhavelka/StatusLED/releases/latest) | :white_check_mark: |
+| 1.3.x                    | :white_check_mark: |
 | < 1.3                    | :x:                |
 
 ## Reporting a Vulnerability

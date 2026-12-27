@@ -11,27 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Host regression checks for the NeoPixelBus lifecycle with and without
   `NDEBUG`, including injected RMT failures and asynchronous shutdown.
-- [Implementation prompt][neo-prompt] for handling NeoPixelBus setup errors
-  and verifying shutdown behavior.
-
-[neo-prompt]: https://github.com/janhavelka/StatusLED/blob/497cc0c2b9d9fbed442d0b05b7d4be18b339159d/docs/prompts/fix-neopixelbus-lifecycle.md
 
 ### Changed
 
-- Explained how firmware consumers verify shared indication fixes.
-- `scripts/generate_version.py` now has `sync`, read-only `check` and
-  `bump`/`set` commands. `Version.h`, `idf_component.yml` and the Doxygen
-  `PROJECT_NUMBER` are generated deterministically from `library.json`; the
-  PlatformIO pre-script no longer rewrites tracked files on every build and
-  passes build date/time and Git identity as compile definitions instead.
-  `BUILD_DATE`, `BUILD_TIME`, `BUILD_TIMESTAMP`, `GIT_COMMIT`, `GIT_STATUS` and
-  `VERSION_FULL` remain available; without the definitions they fall back to
-  `__DATE__`/`__TIME__` and `"unknown"`. CI runs `generate_version.py check`.
-- Stop recompiling the framework on every PlatformIO build:
-  `generate_version.py` also runs as a `post:` script and adds the build time
-  and commit to project sources only.
-- Unified author, copyright and contact metadata: THYMOS Solution s.r.o., Jan Havelka, info@thymos.cz.
-- Clarified agent ownership, one branch per promptset, and automatic commit/push of verified work chunks.
+- `scripts/generate_version.py` synchronizes `Version.h`, the ESP-IDF component
+  version and the Doxygen project number from `library.json`. CI checks all
+  three without rewriting them.
+- PlatformIO example builds now pass timestamps and Git metadata only to
+  project sources, avoiding unnecessary framework rebuilds.
+- Updated package and contact metadata and clarified backend selection,
+  configuration, timing limits and verification steps for firmware users.
 
 ### Fixed
 
@@ -42,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or an installed channel uses an incompatible shared clock.
 - NeoPixelBus shutdown waits within a fixed budget before attempting a black
   frame, stops transmission and requests a low GPIO output after detaching RMT.
+
+### Removed
+
+- Retired the completed NeoPixelBus task and its resolved audit report.
 
 ## [1.5.0] - 2026-09-12
 
@@ -157,14 +150,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `getModeDefaults(SOS)` advertised a 4200 ms cycle; the pattern is 3400 ms.
 - The Arduino CLI accepted trailing garbage in numeric arguments (`12abc`) and
   truncated an out-of-range LED index (`status 256` acted on LED 0).
-- The legacy backend left the data pin routed to the RMT peripheral when
-  `rmt_config()` succeeded but `rmt_driver_install()` failed, because the pin was
-  only recorded after installation. `end()` now releases it on that path too.
 - The NeoPixelBus backend failed with a confusing error deep inside the
   dependency when selected on Arduino core 3.x. It now rejects that combination
-  itself with an `#error`, placed inside its own backend block so no other build
-  is affected. NeoPixelBus reaches the LEDs through the legacy RMT driver, which
-  Arduino core 3.x does not provide and ESP-IDF 6.0 removed entirely.
+  at compile time. The pinned encoder requires Arduino core 2.x and legacy RMT.
 
 ### Changed
 
@@ -214,8 +202,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by the rising half's. Only odd `periodMs` values were affected, where the ramp
   previously ran slightly short.
 - `setTemporaryPreset()` reports an out-of-range duration as one status,
-  `"durationMs out of range"`, instead of two separate messages, and puts the
-  offending value in `Status::detail`. The NeoPixelBus backend likewise reports
+  `"durationMs out of range"`, and puts the low 31 bits of the duration in
+  `Status::detail`. The NeoPixelBus backend likewise reports
   a bad pixel count as a single `"count out of range"`. Callers that matched on
   the old message strings need updating; the `Err` codes are unchanged.
 - The ESP-IDF example CLI renamed four keywords to match the Arduino CLI:

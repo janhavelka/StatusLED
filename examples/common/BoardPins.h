@@ -1,9 +1,8 @@
 /**
  * @file BoardPins.h
- * @brief Example default pin mapping for ESP32-S2 / ESP32-S3 reference hardware.
- *
- * These are convenience defaults for our reference designs only.
- * NOT part of the library API. Override for your hardware.
+ * @brief Example wiring for ESP32-S2 and ESP32-S3.
+ * @note Check the board revision before using an onboard LED. Override these
+ *       defaults with STATUSLED_EXAMPLE_DATA_PIN and STATUSLED_EXAMPLE_LED_COUNT.
  */
 
 #pragma once
@@ -12,16 +11,7 @@
 
 namespace pins {
 
-// ====================================================================
-// EXAMPLE DEFAULT PIN MAPPING - ESP32-S2 / ESP32-S3 REFERENCE HARDWARE
-// ====================================================================
-// These pins are NOT library defaults. They are example-only values.
-// Override them with STATUSLED_EXAMPLE_DATA_PIN / STATUSLED_EXAMPLE_LED_COUNT
-// build flags, or pass explicit values to Config in your application.
-// ====================================================================
-
-/// @brief WS2812 data pin. Example default for the reference boards (GPIO21).
-/// @note ESP32-S3-DevKitC-1 onboard LED is GPIO48, ESP32-S2-Saola-1 is GPIO18. Override for your board.
+/// @brief Example strip data pin (GPIO21 by default).
 #ifdef STATUSLED_EXAMPLE_DATA_PIN
 static constexpr int LED_DATA = STATUSLED_EXAMPLE_DATA_PIN;
 #else

@@ -1,37 +1,33 @@
 # StatusLED
 
-Non-blocking status LED engine for ESP32-S2/S3 driving WS2812-class (NeoPixel)
-LEDs: up to 10 by default, configurable to 255. The animation core is
-framework-neutral; the output backend
-(RMT driver) is selected at compile time for Arduino-ESP32 or pure ESP-IDF.
+StatusLED drives WS2812-class LEDs on ESP32-S2 and ESP32-S3. Call `tick()`
+from your firmware to advance patterns without blocking. The engine supports
+10 LEDs by default and up to 255 with a build-wide capacity setting.
 
-Typical use: a couple of status LEDs inside a larger firmware (connectivity,
-health, error blips), plus the bundled CLI example for bench-testing a board.
-
-PlatformIO package name: `status-led`.
-
-The latest release is
-[v1.5.0](https://github.com/janhavelka/StatusLED/releases/tag/v1.5.0).
+The PlatformIO package is `status-led`. This README describes the development
+branch. See the [latest release](https://github.com/janhavelka/StatusLED/releases/latest)
+and [changelog](CHANGELOG.md) for the published features and pending changes.
 
 ## Quickstart (bench CLI)
 
+The examples start on GPIO21 with two LEDs. Check the wiring before
+flashing. The Examples section explains how to override these defaults.
+On Windows use `.\scripts\pio.cmd` for all `pio` commands.
+
 ```bash
-# ESP32-S3, Arduino core 3.x / IDF 5.x RMT backend
-pio run -e cli_esp32s3_idf5 -t upload
-pio device monitor -e cli_esp32s3_idf5
+# ESP32-S3, Arduino core 2.x, legacy RMT (the default PlatformIO environment)
+pio run -e cli_esp32s3_idf -t upload
+pio device monitor -e cli_esp32s3_idf
 ```
 
-Type `help` in the monitor. On Windows use `.\scripts\pio.cmd` instead of `pio`.
+Type `help` in the monitor to see the available commands.
 
 ## Using the Library in Your Firmware
 
-Share the engine and backend across products. Each application chooses
-the meaning and priority of indications, its output wiring and when to
-call `tick()`. For a shared fault, keep the failing sequence and fix in
-the library. Update each application's pinned version or recorded source
-snapshot separately. Replay the sequence with its own scheduling and
-backend. A passing host test leaves visible output to be checked on the
-fitted hardware.
+Each application chooses the wiring, priority of indications and frequency
+of `tick()`. When adopting a library fix, update each application's pinned
+revision and replay the failing sequence with its own scheduler, backend
+and LED hardware.
 
 ### PlatformIO (Arduino-ESP32)
 
@@ -43,9 +39,17 @@ build_flags =
   ; -DSTATUSLED_BACKEND_IDF_WS2812=1  ; Arduino core 2.x (IDF 4.4)
 ```
 
-Exactly one `STATUSLED_BACKEND_*` macro must be `1`; the build fails otherwise.
-For host/native test environments use `-DSTATUSLED_BACKEND_NULL=1`.
-Pinning the release tag keeps dependency resolution reproducible.
+Select exactly one backend. For the optional NeoPixelBus backend on Arduino
+core 2.x, pin both dependencies as shown to include the checked RMT setup and bounded
+shutdown introduced after v1.5.0.
+
+```ini
+lib_deps =
+  https://github.com/janhavelka/StatusLED.git#203ae310b07092968491ebcf7fd9bc5af723b9c6
+  https://github.com/Makuna/NeoPixelBus.git#0ce9acd6f71312deff36a06f33319a9f8762bbc8
+build_flags =
+  -DSTATUSLED_BACKEND_NEOPIXELBUS=1
+```
 
 ### ESP-IDF component
 
@@ -60,7 +64,9 @@ compiled in an ESP-IDF build.
 Note: ESP-IDF names a component after its directory, so the checkout must be
 named `StatusLED` (or adjust the `REQUIRES` entry).
 
-### Minimal usage
+### Minimal Arduino sketch
+
+Replace GPIO21 with the data pin wired to your strip.
 
 ```cpp
 #include "StatusLed/StatusLed.h"
@@ -69,14 +75,15 @@ StatusLed::StatusLed leds;
 
 void setup() {
   StatusLed::Config cfg;
-  cfg.dataPin = 48;
+  cfg.dataPin = 21;
   cfg.ledCount = 2;
   cfg.colorOrder = StatusLed::ColorOrder::GRB;
   cfg.globalBrightness = 64;
 
   auto st = leds.begin(cfg);
   if (!st.ok()) {
-    // handle error: st.code / st.msg / st.detail
+    // Inspect st.code, st.msg and st.detail here.
+    return;
   }
 
   leds.setPreset(0, StatusLed::StatusPreset::Connecting);
@@ -85,8 +92,6 @@ void setup() {
 
 void loop() {
   leds.tick(millis());
-  // event blip: 300 ms green double-blink, then back to whatever LED 1 showed
-  // leds.setTemporaryPreset(1, StatusLed::StatusPreset::Success, 300);
 }
 ```
 
@@ -94,12 +99,12 @@ void loop() {
 
 | Board              | Environment                | Backend                          | Notes                  |
 | ------------------ | -------------------------- | -------------------------------- | ---------------------- |
-| ESP32-S3-DevKitC-1 | `cli_esp32s3_idf5`         | RMT v2 (Arduino core 3.x, IDF 5) | USB CDC, default bench |
+| ESP32-S3-DevKitC-1 | `cli_esp32s3_idf5`         | RMT v2 (Arduino core 3.x, IDF 5) | USB CDC                |
 | ESP32-S2-Saola-1   | `cli_esp32s2_idf5`         | RMT v2 (Arduino core 3.x, IDF 5) | USB CDC                |
-| ESP32-S3-DevKitC-1 | `cli_esp32s3_idf`          | Legacy RMT (Arduino core 2.0.17, IDF 4.4) | USB CDC       |
+| ESP32-S3-DevKitC-1 | `cli_esp32s3_idf`          | Legacy RMT (Arduino core 2.0.17, IDF 4.4) | USB CDC, default |
 | ESP32-S2-Saola-1   | `cli_esp32s2_idf`          | Legacy RMT (Arduino core 2.0.17, IDF 4.4) | USB CDC       |
 | ESP32-S3 / S2      | `examples/espidf_basic`    | RMT v2 (pure ESP-IDF >= 5.3)     | Native `app_main` CLI  |
-| host               | `native`                   | Null backend                     | Unit tests             |
+| Host               | `native`, `native_max`     | Null backend                     | Unit tests at capacities 10 and 255 |
 
 NeoPixelBus environments are also provided (opt-in, Arduino core 2.x only):
 `cli_esp32s3_neopixelbus`, `cli_esp32s2_neopixelbus`.
@@ -121,18 +126,19 @@ NeoPixelBus environments are also provided (opt-in, Arduino core 2.x only):
 | `Status setBrightness(i, level)`           | Per-LED brightness (0..255)                  |
 | `Status setGlobalBrightness(level)`        | Global brightness scale (0..255)             |
 | `Status setAllPreset/Mode/Color(...)`      | Apply to all configured LEDs                 |
-| `Status clear()`                           | All LEDs off, all per-LED state reset        |
-| `void forceRefresh()`                      | Retransmit the current frame on next tick    |
+| `Status clear()`                           | Turn all LEDs off and reset per-LED brightness and presets |
+| `void forceRefresh()`                      | Request a frame on the next eligible tick    |
 | `Status getLedSnapshot(i, out)`            | Read current LED state                       |
 | `static ModeParams getModeDefaults(mode)`  | Return the built-in parameters for a mode    |
 | `bool isInitialized()` / `uint8_t ledCount()` | Inspect lifecycle and accepted LED count  |
 | `config()` / `getConfig()`                 | Inspect active/last-accepted configuration    |
-| `lastStatus()` / `getLastStatus()`         | Read the last fallible-operation status      |
-| `uint32_t outputErrorCount()`              | Count failed output submissions persistently |
+| `lastStatus()` / `getLastStatus()`         | Read the last recorded operation status      |
+| `uint32_t outputErrorCount()`              | Count non-busy output failures               |
 | `Status lastOutputStatus()`                | Read the most recent output failure          |
 
 All setters return `NOT_INITIALIZED` before `begin()` and `INVALID_CONFIG` on a
-bad index, mode, or preset. `tick()` records backend transmit failures in
+bad index, mode, or preset. Const queries such as `getLedSnapshot()` leave
+`lastStatus()` unchanged. `tick()` records backend output failures in
 `lastStatus()`, which a later successful setter can replace. For output health,
 poll `outputErrorCount()` and `lastOutputStatus()` instead. The counter saturates
 at `UINT32_MAX`; successful calls and frames preserve this history. A `begin()`
@@ -149,17 +155,16 @@ animations continue and pending updates coalesce.
 - **Preset** sets mode and colors in one call and is remembered as the LED's
   current preset. `setMode`/`setColor` afterwards mark the preset as `Off`
   (custom state).
-- **Temporary preset** overlays the LED for a duration. It activates on the next
+- **Temporary preset** overlays the LED for 1 to 2,147,483,647 ms. It activates on the next
   `tick()`, snapshots the state below it (mode, params, colors, preset and
   animation progress), and restores that state when the duration elapses or
   `clearTemporary()` is called.
   The underlying animation pauses during the overlay, including blink/pattern
   phase and the time remaining until its next step; completed fades stay complete.
-  Calling `setTemporaryPreset()` again while active just replaces the overlay
-  and restarts the timer; the snapshot below is kept. Any explicit state change
-  cancels it instead: `setPreset`, `setMode`, `setColor`, `setSecondaryColor`,
-  the `setAll*` calls, `clearTemporary` and `clear`. Per-LED brightness is not
-  part of the snapshot, so `setBrightness` during an overlay survives the revert.
+  Calling `setTemporaryPreset()` again replaces the overlay on the next tick
+  and restarts the timer while keeping the original snapshot. Changing the
+  mode, colors or current preset cancels the overlay and discards the snapshot.
+  This also applies to the bulk setters. Brightness changes survive a revert.
 - **Default preset** is applied immediately only if the LED is idle (`Off` mode,
   no preset, no temporary preset). Otherwise it is just stored and reported via
   `LedSnapshot`; it never overrides a running mode and is not restored when a
@@ -220,8 +225,8 @@ Modes define intensity over time; the color is configured separately.
 | `DoubleBlink`, `TripleBlink`, `Heartbeat`, `Alternate`, `SOS` | Fixed step tables (Alternate toggles primary/secondary color; SOS is `...---...`, 3400 ms per cycle) | none (fixed timing) |
 | `FlickerCandle`, `Glitch`     | Pseudo-random (per-LED LFSR)                | none                      |
 
-`StatusLed::getModeDefaults(mode)` returns the defaults used by
-`setMode(i, mode)`; pass a modified copy to `setMode(i, mode, params)`.
+`StatusLed::StatusLed::getModeDefaults(mode)` returns the defaults used by
+`setMode(i, mode)`. Pass a modified copy to `setMode(i, mode, params)`.
 
 ## Presets
 
@@ -244,9 +249,8 @@ Modes define intensity over time; the color is configured separately.
 
 ## Backends and RMT Safety
 
-Arduino-ESP32 aborts at boot if the legacy RMT driver and the RMT v2 driver are
-both linked. Backend selection is therefore compile-time only, so exactly one
-driver family ends up in a binary.
+Choose one backend at compile time. Check other dependencies too. Linking
+legacy RMT and RMT v2 into the same firmware can cause a boot-time abort.
 
 | Macro                             | Driver                                | Where it works                          |
 | --------------------------------- | ------------------------------------- | --------------------------------------- |
@@ -298,8 +302,8 @@ and shift pixel data down the chain instead of latching.
   `end()`. Coordinate the shared interrupt policy across legacy RMT users.
   Serialize setup, channel queries, submissions and teardown on the core
   where the first legacy RMT driver installed its interrupt. A channel
-  query does not reserve the hardware. IDF 4.4's
-  interrupt handler signals completion before it finishes updating the
+  query does not reserve the hardware. The IDF 4.4 interrupt handler
+  signals completion before it finishes updating the
   channel. Channel queries briefly take each installed channel's TX semaphore,
   which must stay available between the readiness check and submission.
 - **ESP32-S3 shared clock.** Pause other RMT transfers before setup. Even on
@@ -330,11 +334,11 @@ and shift pixel data down the chain instead of latching.
 
 ### Known limitations
 
-- T0H 325 ns addresses the newer 380 ns maximum while retaining a 1.25 us bit
-  period. The unchanged one-bit waveform is not universally compliant with every
-  published WS2812x/SK6812 revision: their low-time windows conflict, and older
-  SK6812 revisions specify a shorter high pulse. Qualify the exact LED revision
-  electrically.
+- Check timing against the exact LED revision. For example, WS2812B-V5
+  specifies a 380 ns maximum zero-high pulse. Direct RMT uses 325 ns,
+  while NeoPixelBus uses 400 ns. All three hardware backends use a 450 ns
+  one-low pulse, below the V5 minimum of 580 ns. SK6812 revisions also
+  differ. Verify the waveform on the fitted hardware.
 - `end()` allows up to 50 ms for pending output and a separate 50 ms for a
   submitted black frame, subject to RTOS tick resolution. If the first wait
   fails, it skips the black frame. A timeout or driver fault can leave the
@@ -371,17 +375,18 @@ was checked against these retained source references:
 
 - **Threading:** single-threaded, no internal tasks. Call every method from the
   same task (typically `loop()`), never from an ISR.
-- **Timing:** `tick()` is bounded (a few microseconds per LED plus one
-  non-blocking RMT submit). Blink and pattern steps are scheduled by deadline;
-  smooth modes update every `smoothStepMs`. Wraparound of the 32-bit
-  millisecond clock is handled when successive calls are less than
-  0x80000000 ms apart.
+- **Timing.** Each `tick()` updates each configured LED once and attempts at
+  most one frame submission. Blink and pattern modes advance one step when
+  due. Smooth modes wait at least `smoothStepMs` between updates. Keep calls
+  less than 0x80000000 ms apart for wraparound-safe deadline checks.
 - **Memory:** the backend object is allocated once in `begin()` and freed in
   `end()`. Zero allocation in `tick()` or any setter.
-- **Retransmit policy:** a frame is sent only when a pixel value changed
-  (static modes never retransmit, blink modes only on toggles, smooth modes on
-  quantized steps) or after `forceRefresh()`.
-- **Errors:** every fallible call returns `Status`; nothing is silent.
+- **Output.** A successful `begin()` queues the first frame, even when black.
+  Later pixel changes and `forceRefresh()` mark the frame for submission.
+  A busy backend or failed submission leaves it pending. Static output
+  generates no periodic traffic.
+- **Errors.** Check returned `Status` values directly. Use `lastOutputStatus()`
+  and `outputErrorCount()` for `tick()` failures. Shutdown is best effort.
 
 ## Examples
 
@@ -393,11 +398,15 @@ was checked against these retained source references:
 Both CLIs accept the same commands and the same mode/preset names. Useful
 diagnostics: `help`, `version`, `info`, `status`, `config`, `last`.
 Both start LED output during boot using the example defaults (GPIO21, two LEDs).
+At boot, LED 0 shows `Ready` and LED 1 shows `Busy` when present. The Arduino
+example also sets LED 2 to `Warning` if configured.
 Set `STATUSLED_EXAMPLE_DATA_PIN` and `STATUSLED_EXAMPLE_LED_COUNT` in the
 example's build flags before flashing another board; for example,
 `-DSTATUSLED_EXAMPLE_DATA_PIN=1 -DSTATUSLED_EXAMPLE_LED_COUNT=3` selects three
 LEDs on GPIO1. These flags affect both examples, not the library configuration.
 The count must also fit the library's configured `STATUSLED_MAX_LED_COUNT`.
+Use `list_modes` and `list_presets` for the exact CLI names. The shortened
+names are `flicker`, `police`, `hazard` and `lowbat`.
 `info` includes persistent output health. `begin [pin] [count] [grb|rgb] [rmt]
 [smooth_ms] [full_frame]` accepts an optional final 0/1 switch for full-frame RMT
 buffering (default 0). For example, `begin 21 2 grb 0 20 1` enables it on two
@@ -464,25 +473,20 @@ The NeoPixelBus runner requires `g++` in `PATH`. On Windows, use MinGW-w64.
 
 ## Versioning
 
-`library.json` is the version source. `include/StatusLed/Version.h`,
-`idf_component.yml` and the `Doxyfile` `PROJECT_NUMBER` are generated from it:
+`library.json` supplies the version for `include/StatusLed/Version.h`, the
+`version` field in `idf_component.yml` and `PROJECT_NUMBER` in `Doxyfile`.
 
 ```bash
 python scripts/generate_version.py sync    # rewrite generated files after a version change
 python scripts/generate_version.py check   # read-only; exits 1 if anything is out of date
 ```
 
-`Version.h` is tracked and deterministic (no timestamp, no Git data), so ESP-IDF
-consumers, which do not run the script, get a valid header and builds do not
-modify the working tree. PlatformIO builds run the same script as a `pre:` and
-a `post:` extra script. The `pre:` run only syncs when the generated files
-differ. The `post:` run adds the build date, time, Git commit and Git dirty
-state as compile definitions for the project sources only
-(`STATUSLED_BUILD_DATE`, `STATUSLED_BUILD_TIME`, `STATUSLED_BUILD_TIMESTAMP`,
-`STATUSLED_GIT_COMMIT`, `STATUSLED_GIT_STATUS`), so the framework is not
-recompiled on every build. Without them (for example in
-ESP-IDF) `BUILD_DATE`/`BUILD_TIME` use the compiler's `__DATE__`/`__TIME__`
-and `GIT_COMMIT`/`GIT_STATUS` are `"unknown"`. CI runs `check`.
+The bundled PlatformIO firmware environments run `sync` before compilation
+and add build time and Git metadata to project sources in the `post:` phase.
+The framework can reuse its compiled objects. ESP-IDF and `lib_deps`
+consumers use the tracked header without running these scripts. Unless
+overridden, the header uses `__DATE__` and `__TIME__` for the build timestamp
+and `"unknown"` for Git metadata. CI runs the read-only `check`.
 
 ```cpp
 #include "StatusLed/Version.h"
@@ -499,8 +503,9 @@ doxygen Doxyfile   # output in docs/doxygen/html
 ## Adding New Modes or Presets
 
 1. Add the enum value in `include/StatusLed/StatusLed.h`.
-2. Add behaviour in `src/StatusLed.cpp`: a pattern table or a case in
-   `updateLed()`, defaults in `getModeDefaults()`, or a row in `kPresets`.
+2. In `src/StatusLed.cpp`, register each new mode in `isValidMode()`, implement
+   it in `patternFor()` or `updateLed()` and set any defaults in
+   `getModeDefaults()`. For a preset, add a row in `kPresets`.
 3. Add the name to both CLI name tables (`examples/01_status_led_cli/main.cpp`,
    `examples/espidf_basic/main/main.cpp`).
 4. Update the mode/preset tables above and add a test in `test/`.
@@ -517,12 +522,13 @@ examples/01_status_led_cli/   Arduino CLI
 examples/espidf_basic/        Native ESP-IDF CLI
 examples/common/              Example-only helpers (BoardPins.h, CliParse.h, Log.h)
 test/                   Host unit tests (Unity)
-scripts/                Version generator, text-integrity check, pio wrapper
+scripts/                Version generator, text-integrity check, PlatformIO wrapper
+scripts/test_neopixelbus.py   Host lifecycle runner using scripts/neopixelbus_test/
 CMakeLists.txt, idf_component.yml   ESP-IDF component definition
 ```
 
 ## See Also
 
-- `CHANGELOG.md` - version history
-- `CONTRIBUTING.md` - contribution and validation workflow
-- `SECURITY.md` - security policy
+- [Changelog](CHANGELOG.md)
+- [Contribution and validation workflow](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)

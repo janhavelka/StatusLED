@@ -52,10 +52,10 @@ namespace StatusLed {
 
 /// @brief Compile-time selected LED output backend.
 enum class BackendType : uint8_t {
-  IdfWs2812 = 0,   ///< ESP-IDF 4.x RMT WS2812 backend.
-  NeoPixelBus = 1, ///< NeoPixelBus backend.
+  IdfWs2812 = 0,   ///< Legacy RMT on Arduino-ESP32 2.x (ESP-IDF 4.4).
+  NeoPixelBus = 1, ///< NeoPixelBus encoder with legacy RMT on Arduino-ESP32 2.x.
   Null = 2,        ///< Host-test/no-hardware backend.
-  Idf5Ws2812 = 3   ///< ESP-IDF 5.x RMT WS2812 backend.
+  Idf5Ws2812 = 3   ///< RMT v2 on ESP-IDF 5.3+ and 6.x.
 };
 
 #if STATUSLED_BACKEND_IDF_WS2812

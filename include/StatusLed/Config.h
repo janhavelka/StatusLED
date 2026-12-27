@@ -25,15 +25,13 @@ enum class ColorOrder : uint8_t {
 /**
  * @brief Configuration for StatusLed initialization.
  *
- * Pass to StatusLed::begin() to configure the library. All pin values default
- * to -1 (disabled). Set only the pins your application uses.
- *
- * @note Pin values are board-specific. Define them in your application or
- *       example code, not in the library.
+ * Set dataPin and ledCount before calling StatusLed::begin(). The defaults
+ * for these two fields are intentionally invalid.
  */
 struct Config {
   /// @brief GPIO pin for WS2812 data output.
-  /// @note Defaults to -1 (unconfigured). Must be set to a valid pin before begin().
+  /// @note The engine accepts 0..255. Hardware backends require an output-capable
+  ///       pin on the target chip. The default -1 means unconfigured.
   /// @note Dedicate this output to the instance until end() releases it.
   int dataPin = -1;
 

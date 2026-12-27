@@ -7,15 +7,29 @@ Thank you for considering contributing to this project!
 1. Fork the repository
 2. Create a feature branch: `git checkout -b feature/my-feature`
 3. Make your changes
-4. Run the host tests: `pio test -e native -e native_max`
-5. Build every firmware environment affected by the change; for shared engine
+4. Run the local checks below.
+5. Build every firmware environment affected by the change. For shared engine
    changes, run all six `cli_esp32s2_*` / `cli_esp32s3_*` environments
 6. Commit with a clear message: `git commit -m "feat: add X"`
 7. Push and open a Pull Request
 
-On Windows, invoke PlatformIO through `.\scripts\pio.cmd` with the same
-arguments. Do not install a second PlatformIO Core when the wrapper cannot find
-the VS Code-managed installation. CI additionally builds the native ESP-IDF
+## Local checks
+
+Run these commands from the repository root.
+
+```bash
+python scripts/generate_version.py check
+python scripts/check_text_integrity.py
+pio test -e native -e native_max
+python scripts/test_neopixelbus.py
+git diff --check
+```
+
+The NeoPixelBus check requires `g++` and runs with and without `NDEBUG`.
+Use separate PlatformIO package directories for Arduino cores 2.x and 3.x
+as described in the README. On Windows, run `.\scripts\pio.cmd` with the
+same arguments. If the wrapper cannot find the VS Code-managed PlatformIO
+Core, stop and check that installation. CI also builds the native ESP-IDF
 component on ESP-IDF 5.3 and 6.0 for both supported chips.
 
 ## Guidelines
@@ -60,4 +74,6 @@ component on ESP-IDF 5.3 and 6.0 for both supported chips.
 
 ## Questions?
 
-Open a GitHub Discussion or Issue for questions.
+Use [GitHub Issues](https://github.com/janhavelka/StatusLED/issues) for
+questions. Follow [the security policy](SECURITY.md) for private vulnerability
+reports.
