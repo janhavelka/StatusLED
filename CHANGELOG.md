@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [Implementation prompt](docs/prompts/fix-neopixelbus-lifecycle.md) for
+  handling NeoPixelBus setup errors and verifying shutdown behavior.
+
 ### Changed
 
 - Explained how firmware consumers verify shared indication fixes.
