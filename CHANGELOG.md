@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   project sources, avoiding unnecessary framework rebuilds.
 - Updated package and contact metadata and clarified backend selection,
   configuration, timing limits and verification steps for firmware users.
+- Both CLIs share their mode and preset names and stress routine. They read
+  initialization state and LED count directly from the driver.
+- Initialization resets only the configured LEDs, including any reactivated
+  when the strip grows. Rendering now uses a single per-LED update path.
 
 ### Fixed
 
@@ -31,10 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or an installed channel uses an incompatible shared clock.
 - NeoPixelBus shutdown waits within a fixed budget before attempting a black
   frame, stops transmission and requests a low GPIO output after detaching RMT.
+- Invalid `stress on` periods no longer start or restart the CLI stress run.
+  CLI `begin` consistently restores the default global brightness.
 
 ### Removed
 
 - Retired the completed NeoPixelBus task and its resolved audit report.
+- Removed unused example logging helpers and the separate log-level header.
 
 ## [1.5.0] - 2026-09-12
 

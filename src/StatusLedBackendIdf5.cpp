@@ -51,16 +51,6 @@ constexpr uint16_t kRmtMemoryBlocks = SOC_RMT_CHANNELS_PER_GROUP;
 constexpr uint16_t kRmtMemoryBlocks = RMT_LL_GET(CHANS_PER_INST);
 #endif
 
-bool isValidColorOrder(ColorOrder order) {
-  switch (order) {
-    case ColorOrder::GRB:
-    case ColorOrder::RGB:
-      return true;
-    default:
-      return false;
-  }
-}
-
 /**
  * @brief Encoder emitting one WS2812 frame followed by the latch gap.
  *
@@ -199,9 +189,6 @@ class BackendIdf5Ws2812 final : public BackendBase {
     if (!GPIO_IS_VALID_OUTPUT_GPIO(gpio)) {
       return Status(Err::INVALID_CONFIG, config.dataPin, "dataPin is not a valid output GPIO");
     }
-
-    // RMT v2 allocates channels itself; Config::rmtChannel does not apply.
-    (void)config.rmtChannel;
 
     // Full-frame buffering removes the refill deadline while flash cache is
     // disabled. It is opt-in because each additional block consumes another

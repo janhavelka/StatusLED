@@ -4,6 +4,7 @@
 #include "../src/StatusLedBackendNullTest.h"
 #include "../src/StatusLedInternal.h"
 #include "../examples/common/CliParse.h"
+#include "../examples/common/CliStress.h"
 
 static StatusLed::Config make_config() {
   StatusLed::Config cfg;
@@ -1262,6 +1263,33 @@ static void test_full_configured_capacity_and_last_index() {
   TEST_ASSERT_EQUAL_UINT8(0, backend.frame[last].b);
 }
 
+static void test_reinitialize_resets_leds_after_shrinking_and_growing() {
+  StatusLed::StatusLed leds;
+  StatusLed::Config cfg = make_config();
+  cfg.ledCount = StatusLed::StatusLed::kMaxLedCount;
+  const uint8_t last = cfg.ledCount - 1;
+  TEST_ASSERT_TRUE(leds.begin(cfg).ok());
+  TEST_ASSERT_TRUE(leds.setBrightness(last, 64).ok());
+  TEST_ASSERT_TRUE(leds.setTemporaryPreset(last, StatusLed::StatusPreset::Ready, 1000).ok());
+  leds.tick(0);
+  const auto& backend = StatusLed::NullBackendTest::state();
+  TEST_ASSERT_EQUAL_UINT8(64, backend.frame[last].g);
+
+  TEST_ASSERT_TRUE(leds.begin(make_config()).ok());
+  leds.tick(1);
+  TEST_ASSERT_EQUAL_UINT8(1, backend.frameCount);
+  TEST_ASSERT_TRUE(leds.begin(cfg).ok());
+  leds.tick(2);
+  TEST_ASSERT_EQUAL_UINT8(cfg.ledCount, backend.frameCount);
+  TEST_ASSERT_TRUE(backend.frame[last] == StatusLed::RgbColor());
+  StatusLed::LedSnapshot snap;
+  TEST_ASSERT_TRUE(leds.getLedSnapshot(last, &snap).ok());
+  TEST_ASSERT_TRUE(snap.mode == StatusLed::Mode::Off);
+  TEST_ASSERT_EQUAL_UINT8(0, snap.intensity);
+  TEST_ASSERT_EQUAL_UINT8(255, snap.brightness);
+  TEST_ASSERT_FALSE(snap.tempActive);
+}
+
 static void test_invalid_preset_preserves_active_and_pending_overlay() {
   // Both setters must reject before touching an active or queued overlay.
   const bool temporarySetters[] = {false, true};
@@ -1431,6 +1459,51 @@ static void test_minimum_and_odd_pulse_periods_reach_level_bounds() {
   }
 }
 
+static void test_cli_mode_and_preset_names_round_trip() {
+  StatusLed::Mode mode;
+  for (const auto& item : cli::kModes) {
+    TEST_ASSERT_TRUE(cli::parseMode(item.name, &mode));
+    TEST_ASSERT_TRUE(item.mode == mode);
+    TEST_ASSERT_EQUAL_STRING(item.name, cli::modeName(mode));
+  }
+  StatusLed::StatusPreset preset;
+  for (const auto& item : cli::kPresets) {
+    TEST_ASSERT_TRUE(cli::parsePreset(item.name, &preset));
+    TEST_ASSERT_TRUE(item.preset == preset);
+    TEST_ASSERT_EQUAL_STRING(item.name, cli::presetName(preset));
+  }
+  TEST_ASSERT_FALSE(cli::parseMode("unknown", &mode));
+  TEST_ASSERT_FALSE(cli::parsePreset("unknown", &preset));
+}
+
+static void test_cli_invalid_period_cannot_start_or_restart_stress() {
+  StatusLed::StatusLed leds;
+  TEST_ASSERT_TRUE(leds.begin(make_config()).ok());
+  cli::StressState stress;
+  TEST_ASSERT_FALSE(stress.start(0, "-1"));
+  TEST_ASSERT_FALSE(stress.active);
+  TEST_ASSERT_EQUAL_UINT16(50, stress.periodMs);
+
+  TEST_ASSERT_TRUE(stress.start(UINT32_MAX - 9, "20"));
+  stress.tick(leds, UINT32_MAX - 9);
+  TEST_ASSERT_EQUAL_UINT32(1, stress.step);
+  TEST_ASSERT_FALSE(stress.start(0, "0"));
+  TEST_ASSERT_FALSE(stress.start(1, "65536"));
+  TEST_ASSERT_TRUE(stress.active);
+  TEST_ASSERT_EQUAL_UINT16(20, stress.periodMs);
+  TEST_ASSERT_EQUAL_UINT32(10, stress.nextMs);
+  stress.tick(leds, 9);
+  TEST_ASSERT_EQUAL_UINT32(1, stress.step);
+  for (uint32_t now = 10; now <= 90; now += 20) {
+    stress.tick(leds, now);
+  }
+  TEST_ASSERT_EQUAL_UINT32(6, stress.step);
+  TEST_ASSERT_EQUAL_UINT8(85, leds.config().globalBrightness);
+  TEST_ASSERT_TRUE(stress.start(100, nullptr));
+  TEST_ASSERT_EQUAL_UINT16(20, stress.periodMs);
+  TEST_ASSERT_EQUAL_UINT32(0, stress.step);
+}
+
 static void test_cli_decimal_parsing_rejects_signs_and_overflow() {
   uint32_t value = 77;
   TEST_ASSERT_TRUE(cli::parseU32("4294967295", &value));
@@ -1585,6 +1658,7 @@ int main(int, char**) {
   RUN_TEST(test_reinitialize_clears_pending_output_retry);
   RUN_TEST(test_static_output_and_quantized_fades_do_not_retransmit);
   RUN_TEST(test_full_configured_capacity_and_last_index);
+  RUN_TEST(test_reinitialize_resets_leds_after_shrinking_and_growing);
   RUN_TEST(test_invalid_preset_preserves_active_and_pending_overlay);
   RUN_TEST(test_temporary_overlay_pauses_blink_step);
   RUN_TEST(test_temporary_overlay_preserves_alternate_color_and_phase);
@@ -1592,6 +1666,8 @@ int main(int, char**) {
   RUN_TEST(test_temporary_duration_bounds_and_wraparound);
   RUN_TEST(test_minimum_and_odd_pulse_periods_reach_level_bounds);
   RUN_TEST(test_pulse_phase_survives_more_than_one_full_clock_wrap);
+  RUN_TEST(test_cli_mode_and_preset_names_round_trip);
+  RUN_TEST(test_cli_invalid_period_cannot_start_or_restart_stress);
   RUN_TEST(test_cli_decimal_parsing_rejects_signs_and_overflow);
   RUN_TEST(test_cli_narrow_integer_parsing_preserves_output_on_failure);
   RUN_TEST(test_rmt_full_frame_capacity_includes_reset_and_stop);

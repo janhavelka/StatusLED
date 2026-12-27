@@ -4,8 +4,7 @@
  *
  * The engine is framework-neutral: it owns per-LED state, computes an
  * intensity for each LED from the current mode and the caller-supplied
- * timestamp, renders the resulting frame, and hands it to the compile-time
- * selected backend only when a pixel value actually changed.
+ * timestamp, and submits pending frames to the selected backend.
  */
 
 #include "StatusLed/StatusLed.h"
@@ -187,9 +186,8 @@ uint8_t ease8InOut(uint8_t x) {
   if (x & 0x80) {
     y = static_cast<uint8_t>(255 - x);
   }
-  uint16_t z = static_cast<uint16_t>(y) * static_cast<uint16_t>(y);
-  z = static_cast<uint16_t>(z >> 7);
-  const uint8_t out = static_cast<uint8_t>(z > 255 ? 255 : z);
+  // Both halves use y in 0..127, so the scaled square fits in a byte.
+  const uint8_t out = static_cast<uint8_t>((y * y) >> 7);
   return (x & 0x80) ? static_cast<uint8_t>(255 - out) : out;
 }
 
@@ -213,16 +211,6 @@ uint8_t lerpU8(uint8_t minVal, uint8_t maxVal, uint16_t pos, uint16_t span) {
 
 uint8_t safeLedCount(uint8_t count) {
   return (count <= kMaxLeds) ? count : kMaxLeds;
-}
-
-bool isValidColorOrder(ColorOrder order) {
-  switch (order) {
-    case ColorOrder::GRB:
-    case ColorOrder::RGB:
-      return true;
-    default:
-      return false;
-  }
 }
 
 bool isValidMode(Mode mode) {
@@ -302,14 +290,11 @@ Status StatusLed::begin(const Config& config) {
   end();
 
   _lastTickMs = 0;
-  _timeSynced = false;
-  _frameDirty = false;
   _lastOutputStatus = Ok();
   _outputErrors = 0;
-  _outputRetryAtMs = 0;
   _outputRetryPending = false;
 
-  for (uint8_t i = 0; i < kMaxLeds; ++i) {
+  for (uint8_t i = 0; i < config.ledCount; ++i) {
     _leds[i] = LedState();
     // Give each LED a distinct, non-zero LFSR seed so the random modes do not
     // run in lockstep across the strip.
@@ -412,7 +397,8 @@ Status StatusLed::setMode(uint8_t index, Mode mode, const ModeParams& params) {
 
   cancelTemporary(_leds[index]);
   _leds[index].currentPreset = StatusPreset::Off;
-  return setLast(setModeInternal(index, mode, params));
+  setModeInternal(index, mode, params);
+  return setLast(Ok());
 }
 
 Status StatusLed::setColor(uint8_t index, const RgbColor& color) {
@@ -425,7 +411,8 @@ Status StatusLed::setColor(uint8_t index, const RgbColor& color) {
 
   cancelTemporary(_leds[index]);
   _leds[index].currentPreset = StatusPreset::Off;
-  return setLast(setColorInternal(index, color, false));
+  setColorInternal(index, color, false);
+  return setLast(Ok());
 }
 
 Status StatusLed::setSecondaryColor(uint8_t index, const RgbColor& color) {
@@ -438,7 +425,8 @@ Status StatusLed::setSecondaryColor(uint8_t index, const RgbColor& color) {
 
   cancelTemporary(_leds[index]);
   _leds[index].currentPreset = StatusPreset::Off;
-  return setLast(setColorInternal(index, color, true));
+  setColorInternal(index, color, true);
+  return setLast(Ok());
 }
 
 Status StatusLed::setPreset(uint8_t index, StatusPreset preset) {
@@ -662,14 +650,6 @@ void StatusLed::cancelTemporary(LedState& led) {
   led.tempPending = false;
 }
 
-void StatusLed::startMode(LedState& led, uint32_t startMs) {
-  led.phase = 0;
-  led.useAlt = false;
-  led.modeStartMs = startMs;
-  led.nextUpdateMs = startMs;
-  led.updateScheduled = true;
-}
-
 void StatusLed::restoreFromTemporary(uint8_t index, uint32_t now_ms) {
   LedState& led = _leds[index];
   led.tempActive = false;
@@ -689,15 +669,18 @@ void StatusLed::restoreFromTemporary(uint8_t index, uint32_t now_ms) {
   refreshLedOutput(index);
 }
 
-Status StatusLed::setModeInternal(uint8_t index, Mode mode, const ModeParams& params) {
+void StatusLed::setModeInternal(uint8_t index, Mode mode, const ModeParams& params) {
   LedState& led = _leds[index];
   led.mode = mode;
   led.params = sanitizeParams(mode, params);
-  startMode(led, _lastTickMs);
-  return Ok();
+  led.phase = 0;
+  led.useAlt = false;
+  led.modeStartMs = _lastTickMs;
+  led.nextUpdateMs = _lastTickMs;
+  led.updateScheduled = true;
 }
 
-Status StatusLed::setColorInternal(uint8_t index, const RgbColor& color, bool secondary) {
+void StatusLed::setColorInternal(uint8_t index, const RgbColor& color, bool secondary) {
   LedState& led = _leds[index];
   if (secondary) {
     led.altColor = color;
@@ -705,7 +688,6 @@ Status StatusLed::setColorInternal(uint8_t index, const RgbColor& color, bool se
     led.color = color;
   }
   refreshLedOutput(index);
-  return Ok();
 }
 
 Status StatusLed::applyPresetInternal(uint8_t index, StatusPreset preset) {
@@ -728,22 +710,14 @@ Status StatusLed::applyPresetInternal(uint8_t index, StatusPreset preset) {
 // ---------------------------------------------------------------------------
 
 void StatusLed::refreshLedOutput(uint8_t index) {
-  if (index >= kMaxLeds || index >= _config.ledCount) {
+  if (!indexValid(index)) {
     return;
   }
   const LedState& led = _leds[index];
-  refreshLedOutput(index, led.intensity, led.useAlt);
-}
-
-void StatusLed::refreshLedOutput(uint8_t index, uint8_t intensity, bool useAlt) {
-  if (index >= kMaxLeds || index >= _config.ledCount) {
-    return;
-  }
-  const LedState& led = _leds[index];
-  const RgbColor base = useAlt ? led.altColor : led.color;
+  const RgbColor base = led.useAlt ? led.altColor : led.color;
 
   // intensity (mode) * per-LED brightness * global brightness, then per channel.
-  const uint8_t level = scale8(scale8(intensity, led.brightness), _config.globalBrightness);
+  const uint8_t level = scale8(scale8(led.intensity, led.brightness), _config.globalBrightness);
   const RgbColor out(scale8(base.r, level), scale8(base.g, level), scale8(base.b, level));
 
   if (_frame[index] != out) {
@@ -796,7 +770,7 @@ void StatusLed::updateLed(uint8_t index, uint32_t now_ms) {
     led.useAlt = step.useAlt;
     led.phase = static_cast<uint8_t>((led.phase + 1u) % pattern.count);
     led.nextUpdateMs = nextDeadline(led.nextUpdateMs, now_ms, step.durationMs);
-    refreshLedOutput(index, led.intensity, led.useAlt);
+    refreshLedOutput(index);
     return;
   }
 
@@ -908,7 +882,7 @@ void StatusLed::updateLed(uint8_t index, uint32_t now_ms) {
       break;
   }
 
-  refreshLedOutput(index, led.intensity, led.useAlt);
+  refreshLedOutput(index);
 }
 
 void StatusLed::tick(uint32_t now_ms) {

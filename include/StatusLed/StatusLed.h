@@ -578,14 +578,12 @@ class StatusLed {
     bool resumeUpdateScheduled = false;
   };
 
-  Status setModeInternal(uint8_t index, Mode mode, const ModeParams& params);
-  Status setColorInternal(uint8_t index, const RgbColor& color, bool secondary);
+  void setModeInternal(uint8_t index, Mode mode, const ModeParams& params);
+  void setColorInternal(uint8_t index, const RgbColor& color, bool secondary);
   Status applyPresetInternal(uint8_t index, StatusPreset preset);
   static void cancelTemporary(LedState& led);
-  static void startMode(LedState& led, uint32_t startMs);
   void restoreFromTemporary(uint8_t index, uint32_t now_ms);
   void updateLed(uint8_t index, uint32_t now_ms);
-  void refreshLedOutput(uint8_t index, uint8_t intensity, bool useAlt);
   void refreshLedOutput(uint8_t index);
 
   bool indexValid(uint8_t index) const { return index < _config.ledCount && index < kMaxLedCount; }

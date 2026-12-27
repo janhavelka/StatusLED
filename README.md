@@ -410,8 +410,14 @@ names are `flicker`, `police`, `hazard` and `lowbat`.
 `info` includes persistent output health. `begin [pin] [count] [grb|rgb] [rmt]
 [smooth_ms] [full_frame]` accepts an optional final 0/1 switch for full-frame RMT
 buffering (default 0). For example, `begin 21 2 grb 0 20 1` enables it on two
-LEDs at GPIO21. Both CLIs reject signed, overflowing or malformed unsigned
-numbers and invalid color-order names before changing configuration.
+LEDs at GPIO21. A successful CLI `begin` resets global brightness to 255.
+Both CLIs reject signed, overflowing or malformed unsigned numbers and
+invalid color-order names before changing configuration.
+
+`stress on [period_ms]` cycles through six LED operations. The period is
+1..65535 ms and defaults to 50 ms on startup. Omitting it reuses the last
+valid period. An invalid period leaves the current run unchanged.
+`stress off` stops the cycle.
 
 ```bash
 # Arduino CLI builds
@@ -423,8 +429,10 @@ idf.py set-target esp32s3
 idf.py build flash monitor
 ```
 
-Windows note: use separate short storage directories for the Arduino core-2 and
-core-3 platform families, and when package extraction hits path limits:
+On Windows, use separate short storage directories for Arduino cores 2.x and
+3.x to avoid package conflicts and long paths. Run these commands in sequence.
+For concurrent builds in the same checkout, also set a distinct
+`PLATFORMIO_BUILD_DIR` in each shell so one build cannot clean another's output.
 
 ```powershell
 $env:PLATFORMIO_CORE_DIR = "C:\sl-pio2"
@@ -453,8 +461,8 @@ pio test -e native -e native_max
 
 On Windows, run the same arguments through `.\scripts\pio.cmd`.
 
-Both environments run 60 tests. Independent compile-time expectations require
-capacity 10 in `native` and 255 in `native_max`; removing or mistyping the latter's
+Both environments run the same suite. Compile-time checks require capacity 10
+in `native` and 255 in `native_max`. Removing or mistyping the latter's
 `STATUSLED_MAX_LED_COUNT` flag fails the build. Host-only controls exercise
 counter saturation and backend initialization failure without hardware or waits.
 
@@ -506,8 +514,7 @@ doxygen Doxyfile   # output in docs/doxygen/html
 2. In `src/StatusLed.cpp`, register each new mode in `isValidMode()`, implement
    it in `patternFor()` or `updateLed()` and set any defaults in
    `getModeDefaults()`. For a preset, add a row in `kPresets`.
-3. Add the name to both CLI name tables (`examples/01_status_led_cli/main.cpp`,
-   `examples/espidf_basic/main/main.cpp`).
+3. Add the CLI name to the matching table in `examples/common/CliNames.h`.
 4. Update the mode/preset tables above and add a test in `test/`.
 
 ## Project Structure
@@ -520,7 +527,7 @@ src/StatusLedBackend*.cpp
                         One output backend per file (Idf, Idf5, NeoPixelBus, Null)
 examples/01_status_led_cli/   Arduino CLI
 examples/espidf_basic/        Native ESP-IDF CLI
-examples/common/              Example-only helpers (BoardPins.h, CliParse.h, Log.h)
+examples/common/              Board defaults, CLI names, parsing, stress and logging
 test/                   Host unit tests (Unity)
 scripts/                Version generator, text-integrity check, PlatformIO wrapper
 scripts/test_neopixelbus.py   Host lifecycle runner using scripts/neopixelbus_test/

@@ -11,6 +11,10 @@
 
 namespace StatusLed {
 
+constexpr bool isValidColorOrder(ColorOrder order) {
+  return order == ColorOrder::GRB || order == ColorOrder::RGB;
+}
+
 /// @brief Bytes one WS2812-class pixel occupies on the wire.
 static constexpr uint8_t kBytesPerPixel = 3;
 

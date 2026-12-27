@@ -11,24 +11,15 @@
 #include <string.h>
 
 #include "examples/common/BoardPins.h"
+#include "examples/common/CliNames.h"
 #include "examples/common/CliParse.h"
+#include "examples/common/CliStress.h"
 #include "examples/common/Log.h"
 #include "StatusLed/StatusLed.h"
 #include "StatusLed/Version.h"
 
 static StatusLed::StatusLed g_leds;
-static StatusLed::Config g_config;
-static bool g_initialized = false;
-
-struct StressState {
-  bool active = false;
-  uint16_t periodMs = 50;
-  uint32_t nextMs = 0;
-  uint32_t step = 0;
-};
-
-static StressState g_stress;
-
+static cli::StressState g_stress;
 static char g_line[128];
 static uint8_t g_line_len = 0;
 
@@ -38,74 +29,6 @@ static void print_help_section(const char* title) {
 
 static void print_help_item(const char* cmd, const char* desc) {
   Serial.printf("  %s%-42s%s - %s\n", LOG_COLOR_CYAN, cmd, LOG_COLOR_RESET, desc);
-}
-
-struct ModeNameMap {
-  const char* name;
-  StatusLed::Mode mode;
-};
-
-struct PresetNameMap {
-  const char* name;
-  StatusLed::StatusPreset preset;
-};
-
-static const ModeNameMap kModes[] = {
-  {"off", StatusLed::Mode::Off},
-  {"solid", StatusLed::Mode::Solid},
-  {"dim", StatusLed::Mode::Dim},
-  {"blinkslow", StatusLed::Mode::BlinkSlow},
-  {"blinkfast", StatusLed::Mode::BlinkFast},
-  {"doubleblink", StatusLed::Mode::DoubleBlink},
-  {"tripleblink", StatusLed::Mode::TripleBlink},
-  {"beacon", StatusLed::Mode::Beacon},
-  {"strobe", StatusLed::Mode::Strobe},
-  {"fadein", StatusLed::Mode::FadeIn},
-  {"fadeout", StatusLed::Mode::FadeOut},
-  {"pulsesoft", StatusLed::Mode::PulseSoft},
-  {"pulsesharp", StatusLed::Mode::PulseSharp},
-  {"breathing", StatusLed::Mode::Breathing},
-  {"heartbeat", StatusLed::Mode::Heartbeat},
-  {"throb", StatusLed::Mode::Throb},
-  {"flicker", StatusLed::Mode::FlickerCandle},
-  {"glitch", StatusLed::Mode::Glitch},
-  {"alternate", StatusLed::Mode::Alternate},
-  {"sos", StatusLed::Mode::SOS},
-};
-
-static const PresetNameMap kPresets[] = {
-  {"off", StatusLed::StatusPreset::Off},
-  {"ready", StatusLed::StatusPreset::Ready},
-  {"busy", StatusLed::StatusPreset::Busy},
-  {"warning", StatusLed::StatusPreset::Warning},
-  {"error", StatusLed::StatusPreset::Error},
-  {"critical", StatusLed::StatusPreset::Critical},
-  {"updating", StatusLed::StatusPreset::Updating},
-  {"info", StatusLed::StatusPreset::Info},
-  {"maintenance", StatusLed::StatusPreset::Maintenance},
-  {"police", StatusLed::StatusPreset::AlarmPolice},
-  {"hazard", StatusLed::StatusPreset::HazardAmber},
-  {"success", StatusLed::StatusPreset::Success},
-  {"connecting", StatusLed::StatusPreset::Connecting},
-  {"lowbat", StatusLed::StatusPreset::LowBattery},
-};
-
-static const char* mode_name(StatusLed::Mode mode) {
-  for (size_t i = 0; i < sizeof(kModes) / sizeof(kModes[0]); ++i) {
-    if (kModes[i].mode == mode) {
-      return kModes[i].name;
-    }
-  }
-  return "unknown";
-}
-
-static const char* preset_name(StatusLed::StatusPreset preset) {
-  for (size_t i = 0; i < sizeof(kPresets) / sizeof(kPresets[0]); ++i) {
-    if (kPresets[i].preset == preset) {
-      return kPresets[i].name;
-    }
-  }
-  return "unknown";
 }
 
 static const char* backend_name(StatusLed::BackendType backend) {
@@ -121,26 +44,6 @@ static const char* backend_name(StatusLed::BackendType backend) {
     default:
       return "unknown";
   }
-}
-
-static bool parse_mode(const char* s, StatusLed::Mode* out) {
-  for (size_t i = 0; i < sizeof(kModes) / sizeof(kModes[0]); ++i) {
-    if (strcmp(kModes[i].name, s) == 0) {
-      *out = kModes[i].mode;
-      return true;
-    }
-  }
-  return false;
-}
-
-static bool parse_preset(const char* s, StatusLed::StatusPreset* out) {
-  for (size_t i = 0; i < sizeof(kPresets) / sizeof(kPresets[0]); ++i) {
-    if (strcmp(kPresets[i].name, s) == 0) {
-      *out = kPresets[i].preset;
-      return true;
-    }
-  }
-  return false;
 }
 
 static bool log_status(const StatusLed::Status& st) {
@@ -184,7 +87,7 @@ static char* read_line() {
       g_line_len = 0;
       return g_line;
     }
-    if (g_line_len + 1 < sizeof(g_line)) {
+    if (g_line_len + 1U < sizeof(g_line)) {
       g_line[g_line_len++] = c;
     }
   }
@@ -306,11 +209,11 @@ static void print_status_one(uint8_t index) {
   Serial.print(F("LED "));
   Serial.print(index);
   Serial.print(F(" mode="));
-  Serial.print(mode_name(snap.mode));
+  Serial.print(cli::modeName(snap.mode));
   Serial.print(F(" preset="));
-  Serial.print(preset_name(snap.preset));
+  Serial.print(cli::presetName(snap.preset));
   Serial.print(F(" default="));
-  Serial.print(preset_name(snap.defaultPreset));
+  Serial.print(cli::presetName(snap.defaultPreset));
   Serial.print(F(" color="));
   Serial.print(snap.color.r);
   Serial.print(F(","));
@@ -337,86 +240,39 @@ static void print_status_one(uint8_t index) {
 
 static void list_modes() {
   Serial.println(F("Modes:"));
-  for (size_t i = 0; i < sizeof(kModes) / sizeof(kModes[0]); ++i) {
+  for (const auto& item : cli::kModes) {
     Serial.print(F("  "));
-    Serial.println(kModes[i].name);
+    Serial.println(item.name);
   }
 }
 
 static void list_presets() {
   Serial.println(F("Presets:"));
-  for (size_t i = 0; i < sizeof(kPresets) / sizeof(kPresets[0]); ++i) {
+  for (const auto& item : cli::kPresets) {
     Serial.print(F("  "));
-    Serial.println(kPresets[i].name);
+    Serial.println(item.name);
   }
 }
 
 static void begin_default() {
-  g_config.dataPin = pins::LED_DATA;
-  g_config.ledCount = pins::LED_COUNT;
-  g_config.colorOrder = StatusLed::ColorOrder::GRB;
-  g_config.rmtChannel = 0;
-  g_config.smoothStepMs = 20;
+  StatusLed::Config cfg;
+  cfg.dataPin = pins::LED_DATA;
+  cfg.ledCount = pins::LED_COUNT;
 
-  const StatusLed::Status st = g_leds.begin(g_config);
-  g_initialized = g_leds.isInitialized();
-  g_config = g_leds.config();
+  const StatusLed::Status st = g_leds.begin(cfg);
   if (!st.ok()) {
     LOGE("begin failed: %s", st.msg);
     return;
   }
 
-  if (g_config.ledCount > 0) {
-    log_status(g_leds.setPreset(0, StatusLed::StatusPreset::Ready));
-  }
-  if (g_config.ledCount > 1) {
+  log_status(g_leds.setPreset(0, StatusLed::StatusPreset::Ready));
+  if (cfg.ledCount > 1) {
     log_status(g_leds.setPreset(1, StatusLed::StatusPreset::Busy));
   }
-  if (g_config.ledCount > 2) {
+  if (cfg.ledCount > 2) {
     log_status(g_leds.setPreset(2, StatusLed::StatusPreset::Warning));
   }
-  LOGI("Started with defaults. dataPin=%d ledCount=%u", g_config.dataPin, g_config.ledCount);
-}
-
-static void stress_tick(uint32_t now_ms) {
-  if (!g_stress.active || !g_initialized) {
-    return;
-  }
-  if (static_cast<int32_t>(now_ms - g_stress.nextMs) < 0) {
-    return;
-  }
-
-  g_stress.nextMs = now_ms + g_stress.periodMs;
-  const uint8_t count = g_config.ledCount;
-  if (count == 0) {
-    return;
-  }
-
-  const uint8_t index = static_cast<uint8_t>(g_stress.step % count);
-  const uint32_t phase = g_stress.step % 6;
-
-  if (phase == 0) {
-    const StatusLed::StatusPreset preset = kPresets[(g_stress.step / 6) % (sizeof(kPresets) / sizeof(kPresets[0]))].preset;
-    g_leds.setPreset(index, preset);
-  } else if (phase == 1) {
-    const StatusLed::Mode mode = kModes[(g_stress.step / 6) % (sizeof(kModes) / sizeof(kModes[0]))].mode;
-    g_leds.setMode(index, mode);
-  } else if (phase == 2) {
-    const uint8_t r = static_cast<uint8_t>((g_stress.step * 37) & 0xFF);
-    const uint8_t g = static_cast<uint8_t>((g_stress.step * 53) & 0xFF);
-    const uint8_t b = static_cast<uint8_t>((g_stress.step * 91) & 0xFF);
-    g_leds.setColor(index, StatusLed::RgbColor(r, g, b));
-  } else if (phase == 3) {
-    const uint8_t level = static_cast<uint8_t>((g_stress.step * 13) & 0xFF);
-    g_leds.setBrightness(index, level);
-  } else if (phase == 4) {
-    g_leds.setTemporaryPreset(index, StatusLed::StatusPreset::Error, 200);
-  } else {
-    const uint8_t level = static_cast<uint8_t>((g_stress.step * 17) & 0xFF);
-    g_leds.setGlobalBrightness(level);
-  }
-
-  g_stress.step++;
+  LOGI("Started with defaults. dataPin=%d ledCount=%u", cfg.dataPin, cfg.ledCount);
 }
 
 static void handle_command(char* line) {
@@ -490,16 +346,15 @@ static void handle_command(char* line) {
       LOGE("invalid full_frame (0 or 1)");
       return;
     }
-    g_config.rmtFullFrameBuffer = fullFrame != 0;
-    g_config.dataPin = pin;
-    g_config.ledCount = count;
-    g_config.colorOrder = order;
-    g_config.rmtChannel = rmt;
-    g_config.smoothStepMs = smooth;
+    StatusLed::Config cfg;
+    cfg.rmtFullFrameBuffer = fullFrame != 0;
+    cfg.dataPin = pin;
+    cfg.ledCount = count;
+    cfg.colorOrder = order;
+    cfg.rmtChannel = rmt;
+    cfg.smoothStepMs = smooth;
 
-    const StatusLed::Status st = g_leds.begin(g_config);
-    g_initialized = g_leds.isInitialized();
-    g_config = g_leds.config();
+    const StatusLed::Status st = g_leds.begin(cfg);
     if (!st.ok()) {
       LOGE("begin failed: %s", st.msg);
     } else {
@@ -510,13 +365,12 @@ static void handle_command(char* line) {
 
   if (strcmp(argv[0], "end") == 0) {
     g_leds.end();
-    g_initialized = false;
     LOGI("Stopped.");
     return;
   }
 
   if (strcmp(argv[0], "status") == 0) {
-    if (!g_initialized) {
+    if (!g_leds.isInitialized()) {
       LOGI("Not running.");
       Serial.printf("  Driver: %sNOT_RUNNING%s\n", LOG_COLOR_YELLOW, LOG_COLOR_RESET);
       return;
@@ -529,7 +383,7 @@ static void handle_command(char* line) {
         LOGE("invalid index");
       }
     } else {
-      for (uint8_t i = 0; i < g_config.ledCount; ++i) {
+      for (uint8_t i = 0; i < g_leds.ledCount(); ++i) {
         print_status_one(i);
       }
     }
@@ -577,7 +431,7 @@ static void handle_command(char* line) {
       return;
     }
     StatusLed::Mode mode;
-    if (!parse_mode(argv[2], &mode)) {
+    if (!cli::parseMode(argv[2], &mode)) {
       LOGE("invalid mode");
       return;
     }
@@ -596,7 +450,7 @@ static void handle_command(char* line) {
       return;
     }
     StatusLed::Mode mode;
-    if (!parse_mode(argv[2], &mode)) {
+    if (!cli::parseMode(argv[2], &mode)) {
       LOGE("invalid mode");
       return;
     }
@@ -653,7 +507,7 @@ static void handle_command(char* line) {
   if (strcmp(argv[0], "preset") == 0 && argc >= 3) {
     uint32_t idx = 0;
     StatusLed::StatusPreset preset;
-    if (!cli::parseU32(argv[1], &idx) || !parse_preset(argv[2], &preset)) {
+    if (!cli::parseU32(argv[1], &idx) || !cli::parsePreset(argv[2], &preset)) {
       LOGE("invalid preset");
       return;
     }
@@ -668,7 +522,7 @@ static void handle_command(char* line) {
   if (strcmp(argv[0], "default") == 0 && argc >= 3) {
     uint32_t idx = 0;
     StatusLed::StatusPreset preset;
-    if (!cli::parseU32(argv[1], &idx) || !parse_preset(argv[2], &preset)) {
+    if (!cli::parseU32(argv[1], &idx) || !cli::parsePreset(argv[2], &preset)) {
       LOGE("invalid preset");
       return;
     }
@@ -684,7 +538,7 @@ static void handle_command(char* line) {
     uint32_t idx = 0;
     uint32_t duration = 0;
     StatusLed::StatusPreset preset;
-    if (!cli::parseU32(argv[1], &idx) || !parse_preset(argv[2], &preset) || !cli::parseU32(argv[3], &duration)) {
+    if (!cli::parseU32(argv[1], &idx) || !cli::parsePreset(argv[2], &preset) || !cli::parseU32(argv[3], &duration)) {
       LOGE("invalid temp args");
       return;
     }
@@ -737,7 +591,7 @@ static void handle_command(char* line) {
 
   if (strcmp(argv[0], "allpreset") == 0 && argc >= 2) {
     StatusLed::StatusPreset preset;
-    if (!parse_preset(argv[1], &preset)) {
+    if (!cli::parsePreset(argv[1], &preset)) {
       LOGE("invalid preset");
       return;
     }
@@ -747,7 +601,7 @@ static void handle_command(char* line) {
 
   if (strcmp(argv[0], "allmode") == 0 && argc >= 2) {
     StatusLed::Mode mode;
-    if (!parse_mode(argv[1], &mode)) {
+    if (!cli::parseMode(argv[1], &mode)) {
       LOGE("invalid mode");
       return;
     }
@@ -777,21 +631,13 @@ static void handle_command(char* line) {
 
   if (strcmp(argv[0], "stress") == 0 && argc >= 2) {
     if (strcmp(argv[1], "on") == 0) {
-      if (!g_initialized) {
+      if (!g_leds.isInitialized()) {
         LOGE("begin before enabling stress");
         return;
       }
-      g_stress.active = true;
-      g_stress.step = 0;
-      g_stress.nextMs = millis();
-      if (argc > 2) {
-        uint16_t period = 0;
-        if (cli::parseU16(argv[2], &period, 1, UINT16_MAX)) {
-          g_stress.periodMs = period;
-        } else {
-          LOGE("invalid stress period");
-          return;
-        }
+      if (!g_stress.start(millis(), argc > 2 ? argv[2] : nullptr)) {
+        LOGE("invalid stress period");
+        return;
       }
       LOGI("Stress test enabled. period=%u ms", g_stress.periodMs);
       Serial.printf("  Stress: %sON%s\n", LOG_COLOR_GREEN, LOG_COLOR_RESET);
@@ -816,7 +662,7 @@ void setup() {
 void loop() {
   const uint32_t now = millis();
   g_leds.tick(now);
-  stress_tick(now);
+  g_stress.tick(g_leds, now);
 
   char* line = read_line();
   if (line) {

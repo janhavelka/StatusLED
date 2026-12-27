@@ -13,6 +13,7 @@ TEXT_SUFFIXES = {
     ".c",
     ".cc",
     ".cmake",
+    ".cmd",
     ".conf",
     ".cpp",
     ".css",
@@ -41,13 +42,9 @@ TEXT_FILENAMES = {
     ".clang-format",
     ".editorconfig",
     ".gitignore",
-    "AGENTS.md",
-    "CHANGELOG.md",
     "CODEOWNERS",
-    "CONTRIBUTING.md",
+    "Doxyfile",
     "LICENSE",
-    "README.md",
-    "SECURITY.md",
     "Makefile",
 }
 

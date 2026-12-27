@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Synchronize release version files and expose build metadata via macros.
 
+The version in library.json drives Version.h, idf_component.yml and Doxyfile.
+
 Default behavior:
-- as a PlatformIO ``pre:`` extra script: sync generated headers if needed
+- as a PlatformIO ``pre:`` extra script: sync all three outputs if needed
 - as a PlatformIO ``post:`` extra script: add the build metadata defines (date,
   time, git commit and status) to the project-source environment only. The
   framework and libraries keep identical flags, so PlatformIO reuses their
@@ -11,17 +13,17 @@ Default behavior:
       extra_scripts = pre:scripts/generate_version.py, post:scripts/generate_version.py
   Without the ``post:`` entry, the ``pre:`` run falls back to the global
   environment, which works but recompiles the framework on every build.
-- when run standalone: sync generated headers if needed
+- when run standalone without arguments: sync all three outputs if needed
 
 Standalone commands:
   sync
       Regenerate version files only if source metadata changed.
   check
-      Exit with code 1 when generated headers are out of date.
+      Exit with code 1 when any output is out of date.
   bump patch|minor|major
-      Update library.json, then regenerate generated headers.
+      Update library.json, then sync the outputs.
   set X.Y.Z
-      Set an explicit semantic version, then regenerate generated headers.
+      Set an explicit semantic version, then sync the outputs.
 """
 
 from __future__ import annotations
@@ -414,9 +416,7 @@ if ENV is not None:
     if PROJENV is not None:
         _append_build_metadata_defines(PROJENV, _namespace, _root)
     else:
-        result = main([])
-        if result != 0:
-            raise SystemExit(result)
+        _sync_outputs(_root, check_only=False, quiet=True)
         if not _post_phase_configured():
             print(
                 "generate_version.py: no post: entry in extra_scripts; build "
