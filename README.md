@@ -110,7 +110,7 @@ NeoPixelBus environments are also provided (opt-in, Arduino core 2.x only):
 | ------------------------------------------ | -------------------------------------------- |
 | `Status begin(const Config&)`              | Validate config, allocate backend, start     |
 | `void tick(uint32_t now_ms)`               | Cooperative update, call from `loop()`       |
-| `void end()`                               | Blank LEDs, release driver resources         |
+| `void end()`                               | Attempt to blank LEDs, release resources     |
 | `Status setMode(i, mode[, params])`        | Set temporal pattern (intensity over time)   |
 | `Status setColor(i, rgb)`                  | Set primary color                            |
 | `Status setSecondaryColor(i, rgb)`         | Set alternate color (used by `Alternate`)    |
@@ -138,7 +138,7 @@ poll `outputErrorCount()` and `lastOutputStatus()` instead. The counter saturate
 at `UINT32_MAX`; successful calls and frames preserve this history. A `begin()`
 attempt that passes engine validation clears it before backend initialization,
 even if that initialization fails. Engine validation errors preserve the running
-instance and its history. `RESOURCE_BUSY` is not an error.
+instance and its history. During output, `RESOURCE_BUSY` is normal back-pressure.
 After a non-busy failure, output polling and retry pause for 100 ms while
 animations continue and pending updates coalesce.
 
@@ -252,7 +252,7 @@ driver family ends up in a binary.
 | --------------------------------- | ------------------------------------- | --------------------------------------- |
 | `STATUSLED_BACKEND_IDF5_WS2812=1` | `driver/rmt_tx.h` (RMT v2)            | Arduino core 3.x, ESP-IDF 5.3+ and 6.x  |
 | `STATUSLED_BACKEND_IDF_WS2812=1`  | `driver/rmt.h` (legacy)               | Arduino core 2.x (IDF 4.4)              |
-| `STATUSLED_BACKEND_NEOPIXELBUS=1` | NeoPixelBus 2.7.6 (legacy RMT inside) | Arduino core 2.x                        |
+| `STATUSLED_BACKEND_NEOPIXELBUS=1` | NeoPixelBus 2.7.6 encoder, legacy RMT | Arduino core 2.x                        |
 | `STATUSLED_BACKEND_NULL=1`        | none                                  | host tests                              |
 
 `Config::rmtChannel` selects the channel for the legacy and NeoPixelBus
@@ -260,13 +260,22 @@ backends. The RMT v2 backend lets the driver allocate a channel and otherwise
 ignores this field, but the common configuration validator still requires a
 portable value in the range 0..3.
 
-The two RMT backends share WS2812 timing constants (T0H 0.325 us, T0L
+The two direct RMT backends share WS2812 timing constants (T0H 0.325 us, T0L
 0.925 us, T1H 0.80 us, T1L 0.45 us at 40 MHz RMT resolution), append a 300 us
 latch gap after every frame, and keep the transmit buffer in backend-owned
-storage until the transfer completes. The NeoPixelBus backend delegates all of
-that to the pinned NeoPixelBus 2.7.6 implementation, whose waveform is unchanged.
-`show()` returns `RESOURCE_BUSY` while a previous frame is still on
-the wire; the engine keeps the frame dirty and retries on the next `tick()`.
+storage until the transfer completes. The optional NeoPixelBus backend uses
+the pinned GRB feature and WS2812x translator with one legacy RMT block.
+Its zero bit remains 400/850 ns, its one bit 800/450 ns and its reset 300 us.
+The engine coalesces updates while a transfer is busy and retries on the next
+`tick()` without overwriting the active frame.
+
+StatusLED manages NeoPixelBus channel setup and cleanup directly. Check
+`begin()` even in builds with `NDEBUG`. An invalid output pin returns
+`INVALID_CONFIG`, an occupied channel or overlapping memory returns
+`RESOURCE_BUSY`, and an explicit driver out-of-memory error returns
+`OUT_OF_MEMORY`. Other RMT setup failures return `HARDWARE_FAULT`. Driver
+errors retain their raw code in `Status::detail`. A failed backend start
+releases resources acquired by that attempt and leaves the instance stopped.
 
 The 300 us gap matters: the WS2812B-V5 specification requires more than 280 us,
 while an older WS2812B specification requires only 50 us. With a shorter gap,
@@ -281,8 +290,17 @@ and shift pixel data down the chain instead of latching.
   revision rather than inferring it from purchase or manufacturing date. When
   in doubt, use a 3.3-to-5 V level shifter such as a 74AHCT buffer, or lower the
   first LED's supply within its allowed range.
-- **Data line at rest.** `end()` blanks the LEDs and leaves the data pin driven
-  low, which is the idle state WS2812 parts expect.
+- **Data line at rest.** Give each instance a dedicated output GPIO. On
+  shutdown the hardware backends attempt to blank the strip, detach the RMT
+  signal and configure the pin as a low output.
+- **Legacy RMT ownership.** For Arduino 2.x, reserve the channel and pin until
+  `end()`. Coordinate the shared interrupt policy across legacy RMT users.
+  Run setup, channel queries, submissions and teardown from one task on the
+  interrupt core, or provide equivalent serialization. IDF 4.4's channel
+  query briefly takes each installed channel's TX semaphore. Even an
+  asynchronous write needs that semaphore free after the readiness check.
+  The check for occupied channels and borrowed blocks cannot prevent a
+  concurrent allocation.
 - **Flash writes.** Default one-block streaming can be interrupted when flash
   operations disable the cache: interrupt allocation flags, not just code
   placement in IRAM, determine whether refills continue. Set
@@ -294,10 +312,8 @@ and shift pixel data down the chain instead of latching.
   RMT placement and availability.
   Oversized frames or an unsuitable legacy start channel return `INVALID_CONFIG`;
   unavailable resources return an error rather than silently falling back.
-  Coordinate legacy RMT resource initialization and shared interrupt policy with
-  other users; do not allocate overlapping channels concurrently. Full-frame
-  mode is ignored by NeoPixelBus and Null. Larger strips can still use default
-  streaming.
+  Full-frame mode is ignored by NeoPixelBus and Null. Larger strips can still
+  use default streaming.
 - **Cache-safe ESP-IDF builds.** The IDF5 callbacks/encoder functions reside in
   IRAM, and both RMT backend objects are allocated once in internal RAM. Enable
   `CONFIG_RMT_ISR_IRAM_SAFE` on IDF 5.3/5.4 or
@@ -313,8 +329,10 @@ and shift pixel data down the chain instead of latching.
   published WS2812x/SK6812 revision: their low-time windows conflict, and older
   SK6812 revisions specify a shorter high pulse. Qualify the exact LED revision
   electrically.
-- `end()` attempts to blank the strip within bounded waits, then releases the
-  driver and drives the pin low. Hardware/driver failure can prevent blanking.
+- `end()` allows up to 50 ms for pending output and a separate 50 ms for a
+  submitted black frame, subject to RTOS tick resolution. If the first wait
+  fails, it skips the black frame. A timeout or driver fault can leave the
+  previous color latched even when the data pin is low.
 - Default streaming still requires scheduling away from flash operations when
   the SDK does not enable cache-safe RMT interrupts. Use full-frame buffering
   where the peripheral memory budget permits it.
@@ -419,6 +437,17 @@ Both environments run 60 tests. Independent compile-time expectations require
 capacity 10 in `native` and 255 in `native_max`; removing or mistyping the latter's
 `STATUSLED_MAX_LED_COUNT` flag fails the build. Host-only controls exercise
 counter saturation and backend initialization failure without hardware or waits.
+
+Run the NeoPixelBus lifecycle checks separately from the repository root.
+
+```bash
+python scripts/test_neopixelbus.py
+```
+
+This builds the engine and NeoPixelBus backend with and without `NDEBUG`.
+Scripted driver calls exercise setup failures, rollback, output retries,
+buffer lifetime and shutdown. The S2/S3 firmware builds link the actual
+NeoPixelBus translator. Host tests do not measure electrical output.
 
 Requires a host C++ compiler (GCC/Clang). On Windows, install MinGW-w64 and make
 sure `g++` is in `PATH`.

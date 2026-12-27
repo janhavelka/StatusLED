@@ -9,8 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- [Implementation prompt](docs/prompts/fix-neopixelbus-lifecycle.md) for
-  handling NeoPixelBus setup errors and verifying shutdown behavior.
+- Host regression checks for the NeoPixelBus lifecycle with and without
+  `NDEBUG`, including injected RMT failures and asynchronous shutdown.
+- [Implementation prompt][neo-prompt] for handling NeoPixelBus setup errors
+  and verifying shutdown behavior.
+
+[neo-prompt]: https://github.com/janhavelka/StatusLED/blob/497cc0c2b9d9fbed442d0b05b7d4be18b339159d/docs/prompts/fix-neopixelbus-lifecycle.md
 
 ### Changed
 
@@ -28,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and commit to project sources only.
 - Unified author, copyright and contact metadata: THYMOS Solution s.r.o., Jan Havelka, info@thymos.cz.
 - Clarified agent ownership, one branch per promptset, and automatic commit/push of verified work chunks.
+
+### Fixed
+
+- NeoPixelBus now checks legacy RMT setup errors, returns their status and
+  releases partially acquired resources. The backend preserves the pinned
+  WS2812x encoder and reports polling and submission faults to the engine.
+- NeoPixelBus shutdown waits within a fixed budget before attempting a black
+  frame, stops transmission and requests a low GPIO output after detaching RMT.
 
 ## [1.5.0] - 2026-09-12
 

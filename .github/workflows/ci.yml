@@ -77,6 +77,10 @@ jobs:
       - name: Run native tests (${{ matrix.environment }})
         run: pio test -e ${{ matrix.environment }}
 
+      - name: Check NeoPixelBus lifecycle with and without NDEBUG
+        if: matrix.environment == 'native'
+        run: python scripts/test_neopixelbus.py
+
   build-espidf:
     runs-on: ubuntu-latest
     strategy:

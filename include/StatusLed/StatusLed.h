@@ -243,10 +243,11 @@ class StatusLed {
    * reinitialize with different settings.
    *
    * @param config Configuration struct with pins and parameters.
-   * @return Status Ok, INVALID_CONFIG when a field is out of range,
-   *         OUT_OF_MEMORY when the backend cannot be allocated, or the
-   *         backend's own error (typically HARDWARE_FAULT, with the driver
-   *         code in Status::detail).
+   * @return Status Ok on success, INVALID_CONFIG for invalid settings,
+   *         RESOURCE_BUSY for conflicting RMT resources, OUT_OF_MEMORY for
+   *         backend allocation failure, or a backend error. NeoPixelBus maps
+   *         explicit driver allocation failures to OUT_OF_MEMORY and other
+   *         driver faults to HARDWARE_FAULT. Raw driver codes use Status::detail.
    *
    * @note Validates first, then calls end(), clears output-error history and
    *       allocates backend resources. Invalid engine configuration preserves
@@ -258,11 +259,12 @@ class StatusLed {
   /**
    * @brief Stop the library and release resources.
    *
-   * Blanks the LEDs (best effort) before releasing the driver so they do not
-   * stay lit. Safe to call multiple times. After end(), isInitialized()
-   * returns false. Call begin() to restart.
+   * Attempts to blank the LEDs before releasing the driver. Hardware backends
+   * detach RMT and request output-low on the data pin. Safe to call multiple
+   * times. After end(), isInitialized() returns false. Call begin() to restart.
    *
-   * @note Cleanup waits are bounded; a hardware fault can prevent blanking.
+   * @note Each drain (pending output, then black) has a 50 ms wait budget.
+   *       Timeout or driver failure can leave the previous color latched.
    *       The accepted configuration and output-error history remain available.
    */
   void end();

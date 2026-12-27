@@ -34,7 +34,7 @@ enum class ColorOrder : uint8_t {
 struct Config {
   /// @brief GPIO pin for WS2812 data output.
   /// @note Defaults to -1 (unconfigured). Must be set to a valid pin before begin().
-  /// @note Application-provided. Library does not define pin defaults.
+  /// @note Dedicate this output to the instance until end() releases it.
   int dataPin = -1;
 
   /// @brief Number of LEDs on the bus.
@@ -48,6 +48,8 @@ struct Config {
   /// @note Used by legacy IDF/NeoPixelBus backends. The IDF5 backend allocates
   ///       a channel dynamically and otherwise ignores this field.
   /// @note The common begin() validation requires 0..3 for every backend.
+  /// @note Serialize legacy RMT setup, status queries, submissions and teardown
+  ///       across users. Reserve the channel and its memory blocks until end().
   uint8_t rmtChannel = 0;
 
   /// @brief Global brightness scale (0..255).
